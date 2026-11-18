@@ -108,7 +108,7 @@ All scripts used for analysis are provided in [ATaRVa_Manuscript](https://github
 If you find ATaRVa useful for your research, please cite it as follows:
 
 ATaRVa: Analysis of Tandem Repeat Variation from Long Read Sequencing data  
-_Abishek Kumar Sivakumar, Anukrati Sharma, Sriram Sudarsanam, Sai Siddharth Krishnavajjhala, Harriet Dashnow, Akshay Kumar Avvaru, Divya Tej Sowpati_<br>
+_Abishek Kumar Sivakumar, Anukrati Sharma, Sriram Sudarsanam, Sai Siddharth Krishnavajjhala, Akshay Kumar Avvaru, Harriet Dashnow, Divya Tej Sowpati_<br>
 _BioRxiv_, **doi:** https://doi.org/10.1101/2025.05.13.653434
 
 ## Contact
