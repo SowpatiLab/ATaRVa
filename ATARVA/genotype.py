@@ -50,7 +50,6 @@ def genotype_parser(subparsers):
     # Input / Output
     opt.add_argument('-o', '--vcf',      metavar='<FILE>', default='',    help='output VCF file [default: {input_bam_stem}.vcf]')
     opt.add_argument('--aln-format',     metavar='<STR>',  default='bam', help='alignment format [cram | bam | sam] [default: bam]')
-    opt.add_argument('--use-softclip',   action='store_true', help='use softclip information [default: False]')
     opt.add_argument('--contigs',        nargs='+',          help='contigs to genotype e.g. chr1 chr12 [default: all]')
     opt.add_argument('--karyotype',      metavar='<STR>',  nargs='+', help='sample karyotypes e.g. XY XX')
 
@@ -59,6 +58,7 @@ def genotype_parser(subparsers):
     opt.add_argument('--min-reads',      metavar='<INT>',   type=int,   default=10,   help='minimum read coverage at a locus [default: 10]')
     opt.add_argument('--max-reads',      metavar='<INT>',   type=int,   default=None, help='maximum reads per locus [default: 100; 5000 for amplicon mode]')
     opt.add_argument('--flank',          metavar='<INT>',   type=int,   default=None, help='flank length (bp) to search for insertions [default: 10]')
+    opt.add_argument('--use-softclip',   action='store_true', help='use softclip information [default: False]')
 
     # SNP phasing
     opt.add_argument('--snp-dist',       metavar='<INT>',   type=int,   default=3000, help='max SNP distance from repeat [default: 3000]')
@@ -77,14 +77,16 @@ def genotype_parser(subparsers):
     opt.add_argument('--decompose',      action='store_true', help='write motif-decomposed sequence to VCF')
     opt.add_argument('--amplicon',       action='store_true', help="genotype mode for target-amplified high depth sequencing of pathogenic regions. This mode"
                                                                    " first uses KDE modeling for genotyping [default: False]")
+    
+    # Misc
+    opt.add_argument('-t',   '--threads',      metavar='<INT>',     type=int, default=1, help='number of threads [default: 1]')
+    opt.add_argument('-log', '--debug-mode',   action='store_true', default=False, help='write debug messages to log file')
+    opt.add_argument('--report-reads',         action='store_true', default=False, help='write read level information for each locus to separate file')
     opt.add_argument('--strict',         action='store_true', help="strict mode: stick to the coordinates in the reference catalog. If flank is greater than 0"
                                                                    " and there are indels in the flanking regions, the locus is flagged for format FV as 1. [Default: False]")
     opt.add_argument('--gvcf',           action='store_true', help="gvcf mode: write gVCF output. Include all loci from the reference catalog in the VCF. [Default: False]")
 
-    # Misc
-    opt.add_argument('-t',   '--threads',      metavar='<INT>',     type=int, default=1, help='number of threads [default: 1]')
-    opt.add_argument('-log', '--debug-mode',   action='store_true', default=False, help='write debug messages to log file')
-    opt.add_argument('-rl',  '--read-level',   action='store_true', default=False, help='write read level information for each locus to separate file')
+    # Version
     opt.add_argument('-v',   '--version',      action='version',    version=f'ATaRVa version {__version__}')
 
     if len(sys.argv) == 2 and sys.argv[1] == 'genotype':
@@ -199,7 +201,7 @@ def sample_stem(bam_path: str) -> str:
     return Path(bam_path).stem
 
 
-def concat_thread_outputs(base_path, n_threads, debug=False, read_level=False):
+def concat_thread_outputs(base_path, n_threads, debug=False, report_reads=False):
     """
     Concatenate per-thread VCF (and optionally log) outputs into a single file.
 
@@ -233,14 +235,14 @@ def concat_thread_outputs(base_path, n_threads, debug=False, read_level=False):
                 os.remove(thread_log)
 
     #--- read-level info concatenation ---
-    if read_level:
-        with open(f'{base_path}_read_level.tsv', 'a') as out_readlevel:
+    if report_reads:
+        with open(f'{base_path}_reads_report.tsv', 'a') as rr_fh:
             for tidx in range(1, n_threads):
-                thread_readlevel = f'{hidden}_read_level_{tidx}.tsv'
-                with open(thread_readlevel) as fh:
+                thread_rr = f'{hidden}_reads_report_{tidx}.tsv'
+                with open(thread_rr) as fh:
                     for line in fh:
-                        print(line.strip(), file=out_readlevel)
-                os.remove(thread_readlevel)
+                        print(line.strip(), file=rr_fh)
+                os.remove(thread_rr)
 
 def genotype_run(args) -> None:
     """
@@ -378,7 +380,7 @@ def genotype_run(args) -> None:
 
             # ── only concat if all threads succeeded ─────────────────────────
             if all_success:
-                concat_thread_outputs(out_file, args.threads, debug=args.debug_mode, read_level=args.read_level)
+                concat_thread_outputs(out_file, args.threads, debug=args.debug_mode, report_reads=args.report_reads)
             else:
                 print(f'Skipping concat — {len(errors)} thread(s) failed:',
                     file=sys.stderr)
