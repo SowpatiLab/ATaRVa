@@ -107,6 +107,7 @@ def splitregions_density(tbx, contigs, total_loci, threads, read_size, flank):
 
     GAP = 3 * read_size if 3 * read_size > 100000 else 100000
     split_size  = total_loci // threads
+    print(total_loci, split_size)
     if split_size == 0:
         split_size = total_loci
     fetcher     = []
@@ -156,6 +157,11 @@ def splitregions_density(tbx, contigs, total_loci, threads, read_size, flank):
         if not first_in_contig:
             end_coord = (int(fields[1]), int(fields[2]))
             cur_chunk.append([chrom, start_coord, end_coord])
+
+            if len(fetcher) < threads - 1 and line_count >= split_size:
+                fetcher.append(tuple(cur_chunk))
+                cur_chunk       = []
+                line_count      = 0
 
     fetcher.append(tuple(cur_chunk)) # pad with empty chunks if needed
     return fetcher
@@ -303,6 +309,7 @@ def genotype_run(args) -> None:
         AVG_READ = check_alnfile(bam_file, args)
         tbx = pysam.Tabixfile(args.regions)
         fetcher = splitregions_density(tbx, args.contigs, total_loci, args.threads, AVG_READ, args.flank)
+        print(len(fetcher))
         tbx.close()
 
         # resolve per-sample output path
