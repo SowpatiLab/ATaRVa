@@ -552,9 +552,9 @@ class Cooper:
                         (self.cooper_loci_data[key].min_read_qual < 20 and  read.mean_qual >= 20) or \
                         (read.mean_qual > 20 and (10**(read.mean_qual/10) - 10**(self.cooper_loci_data[key].min_read_qual/10))) >= 500:
                         read_required = True
+                        break
                     else:
                         read_required = False
-                        break
                 # if all loci have enough supporting reads with highest quality; this read is not processed
                 if not read_required: continue
 
