@@ -314,12 +314,13 @@ class Cooper:
                     continue
 
                 read_required = True
-                if raw_read.reference_start > self.win_start + WINDOW_SIZE:
-                    self.win_start = raw_read.reference_start
-                    self.win_cov = 0
-                self.win_cov += 1
-                if self.win_cov > WINDOW_THRESHOLD:
-                    read_required = False
+                if not self.args.amplicon:
+                    if raw_read.reference_start > self.win_start + WINDOW_SIZE:
+                        self.win_start = raw_read.reference_start
+                        self.win_cov = 0
+                    self.win_cov += 1
+                    if self.win_cov > WINDOW_THRESHOLD:
+                        read_required = False
                 if not read_required: continue
 
                 if raw_read.reference_start > self.sa_win_start + (2 * SA_DROP_DISTANCE):
