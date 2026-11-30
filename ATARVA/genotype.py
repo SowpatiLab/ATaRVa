@@ -48,7 +48,7 @@ def genotype_parser(subparsers):
     opt = parser.add_argument_group('Optional arguments')
 
     # Input / Output
-    opt.add_argument('-o', '--vcf',      metavar='<FILE>', default='',    help='output VCF file [default: stdout]')
+    opt.add_argument('-o', '--vcf',      metavar='<FILE>', default='',    help='output VCF file [default: {input_bam_stem}.vcf]')
     opt.add_argument('--aln-format',     metavar='<STR>',  default='bam', help='alignment format [cram | bam | sam] [default: bam]')
     opt.add_argument('--use-softclip',   action='store_true', help='use softclip information [default: False]')
     opt.add_argument('--contigs',        nargs='+',          help='contigs to genotype e.g. chr1 chr12 [default: all]')
@@ -314,7 +314,7 @@ def genotype_run(args) -> None:
         if not args.vcf:
             out_file = sample_name
         elif multi_bam_single_out or args.vcf.endswith('/'):
-            out_file = f'{base_output}_{sample_name}'
+            out_file = f'{base_output}/{sample_name}'
         else:
             out_file = base_output
 
