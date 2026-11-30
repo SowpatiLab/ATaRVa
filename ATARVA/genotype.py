@@ -82,10 +82,10 @@ def genotype_parser(subparsers):
     opt.add_argument('--gvcf',           action='store_true', help="gvcf mode: write gVCF output. Include all loci from the reference catalog in the VCF. [Default: False]")
 
     # Misc
-    opt.add_argument('-t',   '--threads',      metavar='<INT>', type=int, default=1, help='number of threads [default: 1]')
-    opt.add_argument('-log', '--debug_mode',   action='store_true', default=False, help='write debug messages to log file')
-    opt.add_argument('-rl', '--read_level',   action='store_true', default=False, help='write read-level information to separate file')
-    opt.add_argument('-v',   '--version',      action='version', version=f'ATaRVa version {__version__}')
+    opt.add_argument('-t',   '--threads',      metavar='<INT>',     type=int, default=1, help='number of threads [default: 1]')
+    opt.add_argument('-log', '--debug-mode',   action='store_true', default=False, help='write debug messages to log file')
+    opt.add_argument('-rl',  '--read-level',   action='store_true', default=False, help='write read level information for each locus to separate file')
+    opt.add_argument('-v',   '--version',      action='version',    version=f'ATaRVa version {__version__}')
 
     if len(sys.argv) == 2 and sys.argv[1] == 'genotype':
         parser.print_help()
