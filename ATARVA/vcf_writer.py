@@ -69,7 +69,7 @@ def vcf_writer(args, out, bam, bam_name):
     vcf_header.formats.add("SQ",   number='.', type="Float",    description="Average Phred-scale base call quality of each informative SNP across the supporting reads")
     vcf_header.formats.add("MA",   number='.', type="Float",    description="Average  methylation level for each allele")
     vcf_header.formats.add("MR",   number='.', type="Integer",  description="Number of informative reads for methylation scoring for each allele")
-    vcf_header.formats.add("DS",   number='G', type="String",   description="Motif decomposed sequence for each allele sequence")
+    vcf_header.formats.add("DS",   number='.', type="String",   description="Motif decomposed sequence for each allele sequence")
     vcf_header.formats.add("MV",   number='.', type="String",   description="Base methylation score encoded for visualization for each allele")
     vcf_header.formats.add("OL",   number='1', type="String",   description="The outlier lengths observed in the phased reads and unphased reads for the locus")
     vcf_header.formats.add("FV",   number='1', type="String",   description="Flag indicating presence of variants in the flank of the repeat locus")
