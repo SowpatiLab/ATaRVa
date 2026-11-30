@@ -321,7 +321,7 @@ def process_locus(cooper, locus_key):
         pending_insertions |= pend_l | pend_r
 
         locus_data.read_aseqs[read_index][0]   = query[adj_qs:adj_qe]
-        locus_data.read_alens[read_index][1]   = adj_qe - adj_qs
+        locus_data.read_alens[read_index][0]   = adj_qe - adj_qs
   
 
         # methylation

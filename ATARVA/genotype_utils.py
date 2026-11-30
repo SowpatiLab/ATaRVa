@@ -2,7 +2,7 @@ import numpy as np
 
 from ATARVA.snp_utils           import haplocluster_reads
 from ATARVA.vcf_writer          import write_heterozygous_call
-from ATARVA.length_utils        import length_genotyper, length_genotyper_kde, length_genotyper_hdbscan
+from ATARVA.length_utils        import length_genotyper, length_genotyper_kde, length_genotyper_hdbscan, write_readlevel_output
 from ATARVA.decompose           import motif_decomposition, longest_pure_repeat
 from ATARVA.sub_operation_utils import alt_sequence, calculate_methylation
 
@@ -77,9 +77,16 @@ def analyse_genotype(cooper, locus_key):
                 locus_data.gt_lpcn         = (locus_data.gt_lpcn[0], lpcn)
                 locus_data.gt_decomp_seqs  = (locus_data.gt_decomp_seqs[0], decomp_seq)
 
+        if cooper.args.read_level:
+            write_readlevel_output(cooper, locus_key, locus_data, hap_reads, f'H{i+1}') # hap_label is 'H1' or 'H2' for heterozygous loci
+
     ucluster = [len(locus_data.read_aseqs[rid][0]) for rid in locus_data.reads if rid not in phased_reads]
     if ucluster:
         locus_data.gt_ucluster = (locus_data.gt_ucluster[0], locus_data.gt_ucluster[1], '-'.join([str(x) for x in sorted(ucluster)]))
+
+    if cooper.args.read_level:
+        ucluster_reads = [rid for rid in locus_data.reads if rid not in phased_reads]
+        write_readlevel_output(cooper, locus_key, locus_data, ucluster_reads, 'OL') # hap_label is 'OL' for outlier alleles
 
     write_heterozygous_call(cooper, locus_key)
 
