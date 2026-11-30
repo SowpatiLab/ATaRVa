@@ -685,6 +685,7 @@ class Cooper:
                     print(self.chrom, _start + 1, '.', self.ref.fetch(_chrom, _start, _end), '.', QUAL,
                           'FAIL', f'AC=0;AN=0;MOTIF={_motif};START={_start};END={_end};ID=.;REFCN={(_end-_start)//len(_motif)}',
                           FORMAT, fail_format(), file=self.outhandle, sep='\t')
+            self.tick_progress()
             self.next_locus_key = next(self.region_itr, None)
 
 
