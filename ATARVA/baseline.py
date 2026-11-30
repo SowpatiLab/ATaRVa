@@ -697,12 +697,13 @@ class Cooper:
         """
         self.cooper_loci_ends.pop(0)
         locus_key   = self.cooper_loci_keys.pop(0)
-        locus_data  = self.cooper_loci_data[locus_key]
-        locus       = self.cooper_loci_info[locus_key]
 
         if locus_key not in self.cooper_loci_data:
             write_fail_call(self, locus_key)
             return 0
+
+        locus_data  = self.cooper_loci_data[locus_key]
+        locus       = self.cooper_loci_info[locus_key]
 
         # --- fetch neighbouring loci ---
         locus_data.neighbors = [
