@@ -10,11 +10,11 @@ from threadpoolctl     import threadpool_limits
 from scipy.signal      import find_peaks
 from hdbscan           import HDBSCAN
 
-from ATARVA.vcf_writer import write_homozygous_call, write_heterozygous_call
+from ATARVA.vcf_writer          import write_homozygous_call, write_heterozygous_call
 from ATARVA.sub_operation_utils import BASE64_CHARS, alt_sequence, calculate_methylation
-from ATARVA.decompose import motif_decomposition, longest_pure_repeat
+from ATARVA.decompose           import motif_decomposition, longest_pure_repeat
 
-def write_readlevel_output(cooper, locus_key, locus_data, hap_reads, hap_label):
+def write_reads_report(cooper, locus_key, locus_data, hap_reads, hap_label):
     """
     Write read-level output for a given locus.
 
@@ -28,6 +28,7 @@ def write_readlevel_output(cooper, locus_key, locus_data, hap_reads, hap_label):
 
     for read_index in hap_reads:
         read_id = locus_data.read_names[read_index]
+        strand = '+' if locus_data.read_strands[read_index] else '-'
         current_allele = locus_data.read_aseqs[read_index][0]
         current_meth_info = locus_data.read_methylation.get(read_index, None)
         alen = len(current_allele)
@@ -39,7 +40,7 @@ def write_readlevel_output(cooper, locus_key, locus_data, hap_reads, hap_label):
         else:
             avg_read_meth = '.'
             base64_scaled = '.'    
-        cooper.readlevel_handle.write(f"{chrom}\t{start}\t{end}\t{motif}\t{read_id}\t{hap_label}\t{current_allele}\t{alen}\t{dseq}\t{avg_read_meth}\t{base64_scaled}\n")
+        cooper.reads_report_handle.write(f"{chrom}\t{start}\t{end}\t{motif}\t{read_id}\t{hap_label}\t{current_allele}\t{alen}\t{dseq}\t{avg_read_meth}\t{base64_scaled}\t{strand}\n")
 
 
 def _assign_genotype(cooper, locus_key, locus_data, c1_idx, c2_idx, c1_lengths,
@@ -143,10 +144,10 @@ def homozygous_call(cooper, locus_key):
     if ucluster:
         locus_data.gt_ucluster = (locus_data.gt_ucluster[0], locus_data.gt_ucluster[1], '-'.join([str(x) for x in sorted(ucluster)]))
 
-    if cooper.args.read_level:
+    if cooper.args.detailed:
         ucluster_reads = [rid for rid in locus_data.reads if rid not in hap_reads]
-        write_readlevel_output(cooper, locus_key, locus_data, hap_reads, 'H1') # hap_label is 'H1' for homozygous loci
-        write_readlevel_output(cooper, locus_key, locus_data, ucluster_reads, 'OL') # hap_label is 'OL' for outlier alleles
+        write_reads_report(cooper, locus_key, locus_data, hap_reads, 'H1') # hap_label is 'H1' for homozygous loci
+        write_reads_report(cooper, locus_key, locus_data, ucluster_reads, 'OL') # hap_label is 'OL' for outlier alleles
 
     write_homozygous_call(cooper, locus_key)
     return
@@ -198,16 +199,16 @@ def heterozygous_call(cooper, locus_key):
                 locus_data.gt_lpm           = (locus_data.gt_lpm[0],  lpm)
                 locus_data.gt_lpcn          = (locus_data.gt_lpcn[0], lpcn)
 
-        if cooper.args.read_level:
-            write_readlevel_output(cooper, locus_key, locus_data, hap_reads, f'H{i+1}') # hap_label is 'H1' or 'H2' for heterozygous loci
+        if cooper.args.detailed:
+            write_reads_report(cooper, locus_key, locus_data, hap_reads, f'H{i+1}') # hap_label is 'H1' or 'H2' for heterozygous loci
 
     ucluster = [len(locus_data.read_aseqs[rid][0]) for rid in locus_data.reads if rid not in phased_reads]
     if ucluster:
         locus_data.gt_ucluster = (locus_data.gt_ucluster[0], locus_data.gt_ucluster[1], '-'.join([str(x) for x in sorted(ucluster)]))
 
-    if cooper.args.read_level:
+    if cooper.args.detailed:
         ucluster_reads = [rid for rid in locus_data.reads if rid not in phased_reads]
-        write_readlevel_output(cooper, locus_key, locus_data, ucluster_reads, 'OL') # hap_label is 'OL' for outlier alleles
+        write_reads_report(cooper, locus_key, locus_data, ucluster_reads, 'OL') # hap_label is 'OL' for outlier alleles
 
     write_heterozygous_call(cooper, locus_key)
 

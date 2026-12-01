@@ -21,7 +21,7 @@ from ATARVA.genotype_utils    import analyse_genotype
 from ATARVA.process_softclips import process_flank_stretches, check_flank
 from ATARVA.flank_utils       import check_flank_order, process_flanks
 from ATARVA.sa_utils          import process_upstreamsa
-from ATARVA.length_utils      import write_readlevel_output
+from ATARVA.length_utils      import write_reads_report
 
 
 SKIP_MESSAGES = {
@@ -106,12 +106,12 @@ class Cooper:
         if is_primary:
             self.outfile = f'{out_file}.vcf'
             if args.debug_mode: self.logfile = f'{out_file}_debug.log'
-            if args.read_level: self.readlevel_file = f'{out_file}_read_level.tsv'
+            if args.detailed: self.reads_report_file = f'{out_file}_reads.tsv'
         else:
             hidden = _hidden_path(out_file)
             self.outfile = f'{hidden}_thread_{thread_idx}.vcf'
             if args.debug_mode: self.logfile = f'{hidden}_debug_{thread_idx}.log'
-            if args.read_level: self.readlevel_file = f'{hidden}_read_level_{thread_idx}.tsv'
+            if args.detailed: self.reads_report_file = f'{hidden}_reads_{thread_idx}.tsv'
 
         with PysamWarningCapture(self.logfile):
             self.tbx  = pysam.Tabixfile(args.regions)
@@ -152,12 +152,12 @@ class Cooper:
             self.logger = logging.getLogger('ATaRVa_logger')
 
         # --- read-level reporting ---
-        if args.read_level:
+        if args.detailed:
             if is_primary:
-                Path(self.readlevel_file).write_text('#CHROM\tSTART\tEND\tMOTIF\tREAD_ID\tHAPLOTAG\tALLELE\tLENGTH\tDS\tMA\tMV\n') # clear read-level file if it already exists
+                Path(self.reads_report_file).write_text('#CHROM\tSTART\tEND\tMOTIF\tREAD_ID\tHAPLOTAG\tALLELE\tLENGTH\tDS\tMA\tMV\tSTRAND\n') # clear read-level file if it already exists
             else:
-                Path(self.readlevel_file).write_text('')
-            self.readlevel_handle = open(self.readlevel_file, 'a')
+                Path(self.reads_report_file).write_text('')
+            self.reads_report_handle = open(self.reads_report_file, 'a')
 
         self.disable_progress = False
         if self.args.threads > 1: self.disable_progress = True
@@ -208,7 +208,7 @@ class Cooper:
         self.tbx.close()
         self._tbx.close()
         self.outhandle.close()
-        if args.read_level: self.readlevel_handle.close()
+        if args.detailed: self.reads_report_handle.close()
 
     # --- progress reporting ---
     def tick_progress(self, n=1):
@@ -641,6 +641,7 @@ class Cooper:
                             ldata.read_aseqs[read.index]     = locus_read_info.seq
                             ldata.read_haplotags[read.index] = read.haplotag[1]
                             ldata.read_names[read.index]     = read.query_name
+                            ldata.read_strands[read.index]   = read.is_forward
                             if self.args.haplotag and read.has_tag(self.args.haplotag):
                                 if read.haplotag[2] is not None: ldata.read_haplotag_ps[read.index] = read.haplotag[2]
                             # remove lowest quality read
@@ -665,6 +666,7 @@ class Cooper:
                         ldata.read_aseqs[read.index]     = locus_read_info.seq
                         ldata.read_haplotags[read.index] = read.haplotag[1]
                         ldata.read_names[read.index]     = read.query_name
+                        ldata.read_strands[read.index]   = read.is_forward
                         if self.args.haplotag and read.has_tag(self.args.haplotag):
                             if read.haplotag[2] is not None: ldata.read_haplotag_ps[read.index] = read.haplotag[2]
                         if ldata.min_read_qual > read.mean_qual:
@@ -776,8 +778,8 @@ class Cooper:
                     locus_data.gt_lpm         = (lpm, lpm)
                     locus_data.gt_lpcn        = (lpcn, lpcn)
 
-            if self.args.read_level:
-                write_readlevel_output(self, locus_key, locus_data, locus_data.reads, 'H1') # hap_label is 'H1' for homozygous loci
+            if self.args.detailed:
+                write_reads_report(self, locus_key, locus_data, locus_data.reads, 'H1') # hap_label is 'H1' for homozygous loci
 
             write_homozygous_call(self, locus_key)
             locus_data.is_genotyped = 1
@@ -842,8 +844,8 @@ class Cooper:
                         locus_data.gt_lpm          = (locus_data.gt_lpm[0], lpm)
                         locus_data.gt_lpcn         = (locus_data.gt_lpcn[0], lpcn)
 
-                if self.args.read_level:
-                    write_readlevel_output(self, locus_key, locus_data, hap_reads, f'H{h+1}') # hap_label is 'H1' or 'H2' for heterozygous loci
+                if self.args.detailed:
+                    write_reads_report(self, locus_key, locus_data, hap_reads, f'H{h+1}') # hap_label is 'H1' or 'H2' for heterozygous loci
 
             (l1, u1) = np.percentile(alen_lists[0], [2.5, 97.5])
             (l2, u2) = np.percentile(alen_lists[1], [2.5, 97.5])
@@ -852,9 +854,9 @@ class Cooper:
             ucluster = [str(len(read_seqs[rid][0])) for rid in locus_data.reads if rid not in phased_reads]
             if ucluster:
                 locus_data.gt_ucluster = (locus_data.gt_ucluster[0], locus_data.gt_ucluster[1], '-'.join([str(x) for x in sorted(ucluster)]))
-            if self.args.read_level:
+            if self.args.detailed:
                 ucluster_reads = [rid for rid in locus_data.reads if rid not in phased_reads]
-                write_readlevel_output(self, locus_key, locus_data, ucluster_reads, 'OL') # hap_label is 'OL' for outlier alleles
+                write_reads_report(self, locus_key, locus_data, ucluster_reads, 'OL') # hap_label is 'OL' for outlier alleles
 
             write_heterozygous_call(self, locus_key)
             locus_data.is_genotyped = 1
