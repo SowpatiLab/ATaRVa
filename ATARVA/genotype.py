@@ -81,7 +81,7 @@ def genotype_parser(subparsers):
     # Misc
     opt.add_argument('-t',   '--threads',      metavar='<INT>',     type=int, default=1, help='number of threads [default: 1]')
     opt.add_argument('-log', '--debug-mode',   action='store_true', default=False, help='write debug messages to log file')
-    opt.add_argument('--report-reads',         action='store_true', default=False, help='write read level information for each locus to separate file')
+    opt.add_argument('--detailed',       action='store_true', default=False, help='write read level information for each locus to separate file')
     opt.add_argument('--strict',         action='store_true', help="strict mode: stick to the coordinates in the reference catalog. If flank is greater than 0"
                                                                    " and there are indels in the flanking regions, the locus is flagged for format FV as 1. [Default: False]")
     opt.add_argument('--gvcf',           action='store_true', help="gvcf mode: write gVCF output. Include all loci from the reference catalog in the VCF. [Default: False]")
@@ -193,7 +193,7 @@ def sample_stem(bam_path: str) -> str:
     return Path(bam_path).stem
 
 
-def concat_thread_outputs(base_path, n_threads, debug=False, report_reads=False):
+def concat_thread_outputs(base_path, n_threads, debug=False, detailed=False):
     """
     Concatenate per-thread VCF (and optionally log) outputs into a single file.
 
@@ -227,10 +227,10 @@ def concat_thread_outputs(base_path, n_threads, debug=False, report_reads=False)
                 os.remove(thread_log)
 
     #--- read-level info concatenation ---
-    if report_reads:
-        with open(f'{base_path}_reads_report.tsv', 'a') as rr_fh:
+    if detailed:
+        with open(f'{base_path}_reads.tsv', 'a') as rr_fh:
             for tidx in range(1, n_threads):
-                thread_rr = f'{hidden}_reads_report_{tidx}.tsv'
+                thread_rr = f'{hidden}_reads_{tidx}.tsv'
                 with open(thread_rr) as fh:
                     for line in fh:
                         print(line.strip(), file=rr_fh)
@@ -291,7 +291,7 @@ def genotype_run(args) -> None:
         else:
             args.max_reads = DEFAULT_MAX_READS
     if args.flank     is None: args.flank     = DEFAULT_FLANK
-
+    if args.detailed  is None: args.detailed  = False
     multi_bam_single_out = len(args.bam) > 1 and args.vcf
 
     # --- per-sample processing ---
@@ -372,7 +372,7 @@ def genotype_run(args) -> None:
 
             # ── only concat if all threads succeeded ─────────────────────────
             if all_success:
-                concat_thread_outputs(out_file, args.threads, debug=args.debug_mode, report_reads=args.report_reads)
+                concat_thread_outputs(out_file, args.threads, debug=args.debug_mode, detailed=args.detailed)
             else:
                 print(f'Skipping concat — {len(errors)} thread(s) failed:',
                     file=sys.stderr)

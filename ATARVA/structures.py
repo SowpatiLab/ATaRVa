@@ -95,6 +95,7 @@ class ReadInfo:
 class LocusVariation:
     reads:             list  = field(default_factory=list)  # list of all informative read indices for the locus
     read_names:        dict  = field(default_factory=dict)  # list of all informative read names for the locus
+    read_strands:      dict  = field(default_factory=dict)  # list of all informative read strands for the locus
     read_haplotags:    dict  = field(default_factory=dict)  # the haplotag assigned to each read in reads
     read_haplotag_ps:  dict  = field(default_factory=dict)  # the phase set assigned to each read in reads
     depth:             int   = 0                            # depth of the locus, updated when reads are subset for high coverage loci  
