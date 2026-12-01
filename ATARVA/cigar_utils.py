@@ -95,6 +95,7 @@ def parse_cigar(cooper, read):
     # Skip those calls (the vast majority on long, noisy reads).
     loci_coords = read.loci_coords
     n_loci      = len(loci_coords)
+    checker     = make_checker(read.loci)
 
     for cigar in read.cigartuples:
         if cigar[0] == 4: qpos += cigar[1]    # softclip; adjust the qpos but not rpos; also consider the possibility of match after softclip
@@ -144,14 +145,13 @@ def parse_cigar(cooper, read):
             if (not has_MD) and (not haploid):
                 ref_sequence   = reference.fetch(chrom, rpos, rpos + match_len)
                 query_sequence = qseq[qpos:qpos + match_len]
-                checker = make_checker(read.loci)
 
                 assert len(ref_sequence) == len(query_sequence), \
                     "Error: fetching sequences based on CIGAR. Please check cigar formats"
 
                 substitutions = subex(ref_sequence, query_sequence)
                 for sub_pos in substitutions:
-                    if not checker(rpos + sub_pos):
+                    if checker(rpos + sub_pos):
                         continue
                     sub_nuc  = query_sequence[sub_pos]
                     sub_qual = qquals[qpos + sub_pos]
@@ -183,8 +183,7 @@ def parse_cigar(cooper, read):
         elif cigar[0] == 8: # substitution (difference)
             has_subop = True
             match_len = cigar[1]
-            checker = make_checker(read.loci)
-            if (not haploid) and checker(rpos):
+            if (not haploid) and (not checker(rpos)):
                 sub_nuc  = qseq[qpos]
                 sub_qual = qquals[qpos]
                 if sub_qual >= snp_qual_cutoff:
