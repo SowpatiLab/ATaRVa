@@ -91,7 +91,7 @@ class Cooper:
         initialise Cooper and run genotyping.
 
         :param bam_file:      path to BAM/CRAM/SAM file
-        :param region_ranges: list of (chrom, (start1,end1), (start2,end2)) tuples
+        :param region_ranges: list of (chrom, first locus coordinates, (last locus start, maximum end)) tuples
         :param args:          parsed command-line arguments
         :param out_file:      output file base path
         :param sample_idx:    index of sample in BAM list
@@ -173,11 +173,11 @@ class Cooper:
             for row in self.tbx.fetch(chrom, first_coords[0], last_coords[1]):
                 fields     = row.split('\t')
                 row_start  = int(fields[1])
+                if row_start > last_coords[0]:
+                    break
                 if count == 0 and row_start != first_coords[0]:
                     continue
                 count += 1
-                if int(fields[1]) == last_coords[0]:
-                    break
             self.range_nloci.append(count)
             self.cooper_nloci += count
 
@@ -261,10 +261,9 @@ class Cooper:
         :param start:       start coordinate of the region (0-based)
         :param end:         end coordinate of the region (exclusive)
         :param start_locus: (start, end) tuple of the first locus
-        :param end_locus:   (start, end) tuple of the last locus
+        :param end_locus:   (last locus start, maximum locus end) tuple
         """
         start_locus = tuple(start_locus)
-        end_locus   = tuple(end_locus)
         started = False
 
         for row in self._tbx.fetch(chrom, start, end):
@@ -275,13 +274,14 @@ class Cooper:
             locus_key    = f'{chrom}:{locus_start}-{locus_end}-{motif}'
             coords       = (locus_start, locus_end)
 
+            if locus_start > end_locus[0]:
+                break
+
             if not started and coords == start_locus:
                 started = True
 
             if started:
                 yield locus_key
-                if coords == end_locus:
-                    break
 
 
     # --- read processing ---
@@ -289,7 +289,7 @@ class Cooper:
         """
         Genotype a range of loci by streaming through reads.
 
-        :param region_range: (chrom, (start1,end1), (start2,end2))
+        :param region_range: (chrom, first locus coordinates, (last locus start, maximum end))
         :param cidx:         index of this region in region_ranges
         """
         chrom, first_coords, last_coords = region_range
@@ -433,7 +433,7 @@ class Cooper:
 
                     if not (first_coords[0] <= locus_start and locus_end <= last_coords[1]):
                         continue
-
+                    
                     # check if the locus is outside the read's reference boundaries check if it's in the softclipped region
                     softclip_result = None
                     if softclip_mode and locus_start - self.args.flank < read.ref_start and \

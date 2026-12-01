@@ -98,73 +98,65 @@ def genotype_parser(subparsers):
 
 def splitregions_density(tbx, contigs, total_loci, threads, read_size, flank):
     """
-    Split file based on density of loci. Drop sparse regions.
+    Split catalog loci into ordered worker chunks, omitting large empty gaps.
 
     :param tbx:        pysam Tabixfile object
     :param contigs:    list of contigs to process
     :param total_loci: total number of loci across all contigs
     :param threads:    number of parallel threads
-    :return:           list of region chunk tuples, one per thread
+    :return:           exactly one chunk tuple per thread, padded with empty tuples
+                       when loci cannot be split safely. Each range contains
+                       [chrom, first locus coordinates, (last locus start, maximum end)].
     """
 
-    GAP = 3 * read_size if 3 * read_size > 100000 else 100000
-    split_size  = total_loci // threads
-    if split_size == 0:
-        split_size = total_loci
+    if threads < 1:
+        raise ValueError('threads must be at least 1')
+
+    gap = max(3 * (read_size or 0), 100000)
+    split_size  = max(1, (total_loci + threads - 1) // threads)
     fetcher     = []
     line_count  = 0
     cur_chunk   = []
-    chrom       = None
-    start_coord = None
 
     for contig in contigs:
-        first_in_contig = True
+        start_coord     = None
         prev_start      = None
-        prev_end        = None
-        max_end         = None # tracking the maximum end of previous locus to avoid overlapping loci split in chunks
+        max_end         = None
 
         for row in tbx.fetch(contig):
             fields = row.split('\t')
-            if first_in_contig and prev_start == int(fields[1]) and prev_end == int(fields[2]):
-                continue  # skip duplicate rows
+            start, end = int(fields[1]), int(fields[2])
+
+            if start_coord is not None:
+                split_worker = ( len(fetcher) < threads - 1 and line_count >= split_size
+                                and start > max_end + flank)
+                # Close the previous range once, even when both boundaries coincide.
+                if start - max_end > gap or split_worker:
+                    cur_chunk.append([contig, start_coord, (prev_start, max_end)])
+                    start_coord = None
+                    max_end     = None
+                if split_worker:
+                    fetcher.append(tuple(cur_chunk))
+                    cur_chunk = []
+                    line_count = 0
+
+            if start_coord is None:
+                start_coord = (start, end)
+            prev_start = start
+            max_end    = end if max_end is None else max(max_end, end)
+            # The boundary row belongs to the new range and worker, if any.
             line_count += 1
 
-            if first_in_contig:
-                chrom       = fields[0]
-                start_coord = (int(fields[1]), int(fields[2]))
-                first_in_contig = False
-                prev_start  = prev_end = None
-                max_end = None
-
-            if prev_start is not None and int(fields[1]) - max_end > GAP:
-                end_coord = (prev_start, prev_end)
-                cur_chunk.append([chrom, start_coord, end_coord])
-                start_coord     = (int(fields[1]), int(fields[2]))
-
-            if len(fetcher) < threads - 1 and line_count >= split_size and \
-               max_end is not None and int(fields[1]) > max_end + flank: # only split at non-overlapping loci
-                end_coord = (int(fields[1]), int(fields[2]))
-                cur_chunk.append([chrom, start_coord, end_coord])
-                fetcher.append(tuple(cur_chunk))
-                cur_chunk       = []
-                line_count      = 0
-                first_in_contig = True
-
-            prev_start = int(fields[1])
-            prev_end   = int(fields[2])
-            if max_end is None: max_end = prev_end
-            else: max_end = max(max_end, prev_end)
-
-        if not first_in_contig:
-            end_coord = (int(fields[1]), int(fields[2]))
-            cur_chunk.append([chrom, start_coord, end_coord])
-
+        if start_coord is not None:
+            cur_chunk.append([contig, start_coord, (prev_start, max_end)])
             if len(fetcher) < threads - 1 and line_count >= split_size:
                 fetcher.append(tuple(cur_chunk))
-                cur_chunk       = []
-                line_count      = 0
+                cur_chunk = []
+                line_count = 0
 
-    fetcher.append(tuple(cur_chunk)) # pad with empty chunks if needed
+    if cur_chunk:
+        fetcher.append(tuple(cur_chunk))
+    fetcher.extend([()] * (threads - len(fetcher)))
     return fetcher
 
 
