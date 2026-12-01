@@ -48,8 +48,8 @@ def vcf_writer(args, out, bam, bam_name):
     vcf_header.filters.add('FAIL',       number=None, type=None, description="Reads not encountered at the locus")
 
     # INFO
-    vcf_header.info.add("AC",    number='A', type="Integer",  description="Number of alternate alleles in called genotypes")
     vcf_header.info.add("AN",    number=1,   type="Integer",  description="Number of alleles in called genotypes")
+    vcf_header.info.add("AC",    number='A', type="Integer",  description="Frequency of each alternate allele in called genotypes")
     vcf_header.info.add("MOTIF", number=1,   type="String",   description="Repeat motif")
     vcf_header.info.add("START", number=1,   type="Integer",  description="Start position of the repeat region in 0-based coordinate system")
     vcf_header.info.add("END",   number=1,   type="Integer",  description="End position of the repeat region")
@@ -59,19 +59,19 @@ def vcf_writer(args, out, bam, bam_name):
     # FORMAT
     vcf_header.formats.add("GT",   number=1,   type="String",   description="Genotype")
     vcf_header.formats.add("AL",   number=2,   type="Integer",  description="Allele length in base pairs")
-    vcf_header.formats.add("CN",   number=2,   type="Integer",  description="Motif copy number for each allele")
-    vcf_header.formats.add("LPM",  number=2,   type="String",   description="Longest pure motif repeat")
-    vcf_header.formats.add("LPS",  number=2,   type="String",   description="Copy number of longest pure motif repeat")
-    vcf_header.formats.add("AR",   number='.', type="String",   description="Allele length range")
+    vcf_header.formats.add("CN",   number=2,   type="Integer",  description="Integer floor value of allele length divided by motif length")
+    vcf_header.formats.add("LPM",  number=2,   type="String",   description="Motif of longest pure pure repeat stretch in the allele sequence")
+    vcf_header.formats.add("LPS",  number=2,   type="String",   description="Copy number of longest pure repeat stretch in the allele sequence")
+    vcf_header.formats.add("AR",   number='.', type="String",   description="2.5 - 97.5 percentile range of allele lengths observed in the supporting reads for each haplogroup")
     vcf_header.formats.add("SD",   number='.', type="Integer",  description="Number of reads supporting each haplogroup")
     vcf_header.formats.add("DP",   number=1,   type="Integer",  description="Total supporting reads for the repeat locus")
     vcf_header.formats.add("SN",   number='.', type="Integer",  description="Number of informative SNPs used for phasing")
-    vcf_header.formats.add("SQ",   number='.', type="Float",    description="Average Phred-scale base call quality of each informative SNP across the supporting reads")
-    vcf_header.formats.add("MA",   number='.', type="Float",    description="Average  methylation level for each allele")
+    vcf_header.formats.add("SQ",   number='.', type="Float",    description="Average Phred-scale base call quality of the ALT allele for each informative SNV across the supporting reads")
+    vcf_header.formats.add("MA",   number='.', type="Float",    description="Average of methylation probability of the CpG sites in the supporting reads for each allele sequence")
     vcf_header.formats.add("MR",   number='.', type="Integer",  description="Number of informative reads for methylation scoring for each allele")
     vcf_header.formats.add("DS",   number='.', type="String",   description="Motif decomposed sequence for each allele sequence")
-    vcf_header.formats.add("MV",   number='.', type="String",   description="Base methylation score encoded for visualization for each allele")
-    vcf_header.formats.add("OL",   number='1', type="String",   description="The outlier lengths observed in the phased reads and unphased reads for the locus")
+    vcf_header.formats.add("MV",   number='.', type="String",   description="Base-64 methylation score encoded for each CpG sites used for visualization for each allele")
+    vcf_header.formats.add("OL",   number='1', type="String",   description="The outlier lengths observed in the phased reads (outside the 2.5-97.5 percentile) and unphased reads for the locus")
     vcf_header.formats.add("FV",   number='1', type="String",   description="Flag indicating presence of variants in the flank of the repeat locus")
     vcf_header.formats.add("PS",   number='1', type="String",   description="Phase Set assigned in the phasing process if available in alignment file")
 
@@ -104,7 +104,7 @@ def ordered_write(cooper, locus_key, record):
             else:
                 if cooper.args.gvcf:
                     print(cooper.chrom, _start + 1, '.', cooper.ref.fetch(_chrom, _start, _end), '.', QUAL, 'FAIL',
-                        f'AC=0;AN=0;MOTIF={_motif};START={_start};END={_end};ID=.;REFCN={(_end-_start)//len(_motif)}',
+                        f'AN=0;AC=0;MOTIF={_motif};START={_start};END={_end};ID=.;REFCN={(_end-_start)//len(_motif)}',
                         FORMAT, fail_format(), file=cooper.outhandle, sep='\t')
                 cooper.tick_progress()    # locus never reached locus_processor (no reads)
             cooper.next_locus_key = next(cooper.region_itr, None)
@@ -136,7 +136,7 @@ def write_fail_call(cooper, locus_key):
     # --- locus optional tag ---
     optional_tag = f';ID={locus.name}' if locus.name else ';ID=.'
 
-    INFO   = 'AC=0;AN=0;MOTIF=' + str(locus.motif) + ';START=' + str(locus.start) + ';END=' + str(locus.end) + optional_tag + ';REFCN='+refcn
+    INFO   = 'AN=0;AC=0;MOTIF=' + str(locus.motif) + ';START=' + str(locus.start) + ';END=' + str(locus.end) + optional_tag + ';REFCN='+refcn
     SAMPLE = fail_format(depth)
 
     record = [locus.chrom, locus.start + 1, '.',  cooper.ref.fetch(locus.chrom, locus.start, locus.end), '.', QUAL, FILTER, INFO, FORMAT, SAMPLE]
@@ -198,7 +198,7 @@ def write_homozygous_call(cooper, locus_key):
 
     # --- INFO field ---
     INFO = (
-        f'AC={AC};AN={AN}'
+        f'AN={AN};AC={AC}'
         f';MOTIF={locus.motif}'
         f';START={locus.start}'
         f';END={locus.end}'
@@ -343,7 +343,7 @@ def write_heterozygous_call(cooper, locus_key):
     MR = ','.join(meth_reads)
     MV = ','.join(meth_viztag)
 
-    INFO = f'AC={AC};AN={AN};MOTIF={locus.motif};START={locus.start};END={locus.end}{optional_tag};REFCN={ref_units}'
+    INFO = f'AN={AN};AC={AC};MOTIF={locus.motif};START={locus.start};END={locus.end}{optional_tag};REFCN={ref_units}'
 
     decomposed_seqs = '.,.'
     lpm = '.,.'
