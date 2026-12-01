@@ -314,12 +314,13 @@ class Cooper:
                     continue
 
                 read_required = True
-                if raw_read.reference_start > self.win_start + WINDOW_SIZE:
-                    self.win_start = raw_read.reference_start
-                    self.win_cov = 0
-                self.win_cov += 1
-                if self.win_cov > WINDOW_THRESHOLD:
-                    read_required = False
+                if not self.args.amplicon:
+                    if raw_read.reference_start > self.win_start + WINDOW_SIZE:
+                        self.win_start = raw_read.reference_start
+                        self.win_cov = 0
+                    self.win_cov += 1
+                    if self.win_cov > WINDOW_THRESHOLD:
+                        read_required = False
                 if not read_required: continue
 
                 if raw_read.reference_start > self.sa_win_start + (2 * SA_DROP_DISTANCE):
@@ -552,9 +553,9 @@ class Cooper:
                         (self.cooper_loci_data[key].min_read_qual < 20 and  read.mean_qual >= 20) or \
                         (read.mean_qual > 20 and (10**(read.mean_qual/10) - 10**(self.cooper_loci_data[key].min_read_qual/10))) >= 500:
                         read_required = True
+                        break
                     else:
                         read_required = False
-                        break
                 # if all loci have enough supporting reads with highest quality; this read is not processed
                 if not read_required: continue
 
@@ -697,12 +698,13 @@ class Cooper:
         """
         self.cooper_loci_ends.pop(0)
         locus_key   = self.cooper_loci_keys.pop(0)
-        locus_data  = self.cooper_loci_data[locus_key]
-        locus       = self.cooper_loci_info[locus_key]
 
         if locus_key not in self.cooper_loci_data:
             write_fail_call(self, locus_key)
             return 0
+
+        locus_data  = self.cooper_loci_data[locus_key]
+        locus       = self.cooper_loci_info[locus_key]
 
         # --- fetch neighbouring loci ---
         locus_data.neighbors = [

@@ -48,7 +48,7 @@ def genotype_parser(subparsers):
     opt = parser.add_argument_group('Optional arguments')
 
     # Input / Output
-    opt.add_argument('-o', '--vcf',      metavar='<FILE>', default='',    help='output VCF file [default: stdout]')
+    opt.add_argument('-o', '--vcf',      metavar='<FILE>', default='',    help='output VCF file [default: {input_bam_stem}.vcf]')
     opt.add_argument('--aln-format',     metavar='<STR>',  default='bam', help='alignment format [cram | bam | sam] [default: bam]')
     opt.add_argument('--use-softclip',   action='store_true', help='use softclip information [default: False]')
     opt.add_argument('--contigs',        nargs='+',          help='contigs to genotype e.g. chr1 chr12 [default: all]')
@@ -82,10 +82,10 @@ def genotype_parser(subparsers):
     opt.add_argument('--gvcf',           action='store_true', help="gvcf mode: write gVCF output. Include all loci from the reference catalog in the VCF. [Default: False]")
 
     # Misc
-    opt.add_argument('-t',   '--threads',      metavar='<INT>', type=int, default=1, help='number of threads [default: 1]')
-    opt.add_argument('-log', '--debug_mode',   action='store_true', default=False, help='write debug messages to log file')
-    opt.add_argument('-rl', '--read_level',   action='store_true', default=False, help='write read-level information to separate file')
-    opt.add_argument('-v',   '--version',      action='version', version=f'ATaRVa version {__version__}')
+    opt.add_argument('-t',   '--threads',      metavar='<INT>',     type=int, default=1, help='number of threads [default: 1]')
+    opt.add_argument('-log', '--debug-mode',   action='store_true', default=False, help='write debug messages to log file')
+    opt.add_argument('-rl',  '--read-level',   action='store_true', default=False, help='write read level information for each locus to separate file')
+    opt.add_argument('-v',   '--version',      action='version',    version=f'ATaRVa version {__version__}')
 
     if len(sys.argv) == 2 and sys.argv[1] == 'genotype':
         parser.print_help()
@@ -314,7 +314,7 @@ def genotype_run(args) -> None:
         if not args.vcf:
             out_file = sample_name
         elif multi_bam_single_out or args.vcf.endswith('/'):
-            out_file = f'{base_output}_{sample_name}'
+            out_file = f'{base_output}/{sample_name}'
         else:
             out_file = base_output
 
