@@ -1,4 +1,5 @@
 import numpy as np
+from bisect import bisect_left, bisect_right
 
 def haplocluster_reads(cooper, locus_key):
     """
@@ -13,12 +14,17 @@ def haplocluster_reads(cooper, locus_key):
     locus_data = cooper.cooper_loci_data[locus_key]
     locus_cov  = locus_data.depth
 
+    locus_reads = set(locus_data.reads)
+
     relevant_snps = set()    # SNPs relevant to the locus based on proximity
     for rindex in locus_data.reads:
         relevant_snps |= (cooper.cooper_read_data[rindex].snps)
-    relevant_snps = sorted(list(filter(lambda x: (x in cooper.cooper_snp_data) and (cooper.cooper_snp_data[x].cov >= 3) and
-                                                 (locus.start - cooper.args.snp_dist < x < locus.end + cooper.args.snp_dist),
-                            relevant_snps)))
+    relevant_snps = sorted(relevant_snps)
+    # window (start - snp_dist, end + snp_dist), bounds excluded
+    lo = bisect_right(relevant_snps, locus.start - cooper.args.snp_dist)
+    hi = bisect_left(relevant_snps, locus.end + cooper.args.snp_dist)
+    snp_info = cooper.cooper_snp_data
+    relevant_snps = [x for x in relevant_snps[lo:hi] if x in snp_info and snp_info[x].cov >= 3]
 
     relevant_snp_data = {}
     alt_snp_cov = {}
@@ -29,7 +35,7 @@ def haplocluster_reads(cooper, locus_key):
 
         passed_alts = set()
         for alt in snp_data.sub:
-            alt_reads = snp_data.sub[alt].intersection(set(locus_data.reads))
+            alt_reads = snp_data.sub[alt].intersection(locus_reads)
             alt_cov   = len(alt_reads)
             if alt_cov == 0: continue
             if alt_cov > max_coverage: max_coverage = alt_cov
@@ -46,11 +52,11 @@ def haplocluster_reads(cooper, locus_key):
 
         relevant_snp_data[pos] = { 'cov': 0, 'alleles': {}, 'qual': {} }
         for alt in passed_alts:
-            alt_reads = snp_data.sub[alt].intersection(set(locus_data.reads))
+            alt_reads = snp_data.sub[alt].intersection(locus_reads)
             relevant_snp_data[pos]['cov']           += len(alt_reads)
             relevant_snp_data[pos]['alleles'][alt]   = alt_reads
             relevant_snp_data[pos]['qual'][alt]      = snp_data.qual
-        ref_reads = snp_data.ref.intersection(set(locus_data.reads))
+        ref_reads = snp_data.ref.intersection(locus_reads)
         if len(ref_reads) > 0:
             relevant_snp_data[pos]['alleles']['r'] = ref_reads
             relevant_snp_data[pos]['cov']         += len(ref_reads)

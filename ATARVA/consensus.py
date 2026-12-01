@@ -61,6 +61,37 @@ def seq_alter_median(seqs):
     return upper_batch
 
 
+def filter_length_outliers(seqs, seq_lens, min_reads=2, min_cluster_frac=0.7):
+    """
+    Drops reads whose length is an outlier (HDBSCAN GLOSH score > 0.9) before consensus.
+
+    Shortcuts give the same result as the HDBSCAN fit without running it:
+    - all lengths equal: every outlier score is 0, nothing is dropped.
+    - one length occurs >= min_cluster_size + 1 times: those reads have core distance 0
+      (infinite lambda), so lambda_max is infinite and every read of another length scores
+      inf/inf = NaN, which fails `<= 0.9`; only the dominant length is kept.
+
+    param seqs: list of sequences
+    param seq_lens: their lengths
+    return: the kept sequences (all of them if fewer than min_reads would remain)
+    """
+
+    min_cluster = max(min_reads, int(min_cluster_frac * len(seq_lens)))
+    top_len, top_n = Counter(seq_lens).most_common(1)[0]
+
+    if top_n == len(seq_lens):
+        return seqs
+    if top_n >= min_cluster + 1:
+        return [seq for seq, slen in zip(seqs, seq_lens) if slen == top_len]
+
+    clusterer = HDBSCAN(min_cluster_size = min_cluster, allow_single_cluster = True)
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", category=RuntimeWarning, module="hdbscan")
+        outlier_scores = clusterer.fit(np.array(seq_lens).reshape(-1, 1)).outlier_scores_
+    filtered_seqs = [seq for seq, score in zip(seqs, outlier_scores) if score <= 0.9]
+    return filtered_seqs if len(filtered_seqs) >= min_reads else seqs
+
+
 def consensus_seq_poa(seqs, amplicon, poa_aligner):
     """
     Builds a consensus sequence from a list of sequences using Partial Order Alignment (POA) algorithm.
@@ -80,17 +111,7 @@ def consensus_seq_poa(seqs, amplicon, poa_aligner):
     if min(seq_lens) == 0:
         print(f"Warning: Found {seq_lens.count(0)} empty sequences in the input. Ignoring them for consensus generation.")
 
-    clusterer = HDBSCAN(
-                    min_cluster_size     = max(MIN_READS, int(MIN_CLUSTER_FRAC * len(seq_lens))),
-                    allow_single_cluster = True
-                )
-    with warnings.catch_warnings():
-        warnings.filterwarnings("ignore", category=RuntimeWarning, module="hdbscan")
-        outlier_scores = clusterer.fit(np.array(seq_lens).reshape(-1, 1)).outlier_scores_
-    filtered_seqs = [seq for seq, score in zip(seqs, outlier_scores) if score <= 0.9]
-
-    seqs = filtered_seqs if len(filtered_seqs) >= MIN_READS else seqs
-    del filtered_seqs
+    seqs = filter_length_outliers(seqs, seq_lens, MIN_READS, MIN_CLUSTER_FRAC)
 
     cons_algrm = 'MF' if len(seqs) < 7 else 'HB'
     seq_lens = [len(s) for s in seqs]
