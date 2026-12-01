@@ -71,8 +71,8 @@ def merge_parser(subparsers):
     optional.add_argument('--length-based',  action='store_true', help="Merge genotypes based on their lengths instead of their sequence. "
                                                                        "Please note that this option leads to loss of sequence information of "
                                                                        "individual alleles as a consensus is generated for alleles of the same sequence. (default: False)")
+    optional.add_argument('--gvcf',          action='store_true', help="If set, the output will be a gVCF file. (default: False)")
     optional.add_argument('-t', '--threads', type=int,  metavar='<INT>', default=1,    help="number of threads. [default: 1]")
-
 
     if (len(sys.argv) == 2) and (sys.argv[1] == 'merge'):
         parser.print_help()
@@ -106,44 +106,44 @@ def sample_name(header_lines):
 def vcf_iter(tbx, contig, lo, hi):
     """Yield (key, fields) for records with lo <= POS < hi (hi=None -> open end)."""
     try:
-        it = tbx.fetch(contig, lo, hi + 1)
+        it = tbx.fetch(contig, lo, hi + 1)        # end is exclusive in pysam tbx.fetch
     except ValueError:  # contig absent in this file
         return
     for line in it:
-        f = line.split("\t", 10)
-        pos = int(f[1])
+        f      = line.split("\t")
+        pos    = int(f[1])
         start  = START_RE.search(f[7])
-        start  = int(start.group(1)) if start else pos
+        start  = int(start.group(1)) if start else pos - 1
         if start < lo: continue
         if start > hi: break
         end    = END_RE.search(f[7])
-        end    = int(end.group(1)) if end else pos + len(f[3])
+        end    = int(end.group(1)) if end else pos - 1 + len(f[3])
         motif  = MOTIF_RE.search(f[7])
-        motif  = motif.group(1) if motif else f[3]
-        _id    = TRID_RE.search(f[7])
-        _id    = _id.group(1) if _id else f"{f[0]}-{start}-{end}-{motif}"
-        yield (start, end, motif, _id), f
+        motif  = motif.group(1)
+        # _id    = TRID_RE.search(f[7])
+        # _id    = _id.group(1) if _id else f"{f[0]}:{start}-{end}-{motif}"
+        ref_seq = f[3]
+        yield (start, end, motif, ref_seq), f
 
 
 def catalog_iter(tbx, contig, lo, hi, fasta):
     """Yield (key, fields) for records with lo <= POS < hi (hi=None -> open end)."""
     try:
-        it = tbx.fetch(contig, lo, hi + 1)
+        it = tbx.fetch(contig, lo, hi + 1)      # end is exclusive in pysam tbx.fetch
     except ValueError:  # contig absent in this file
         return
     for line in it:
-        f = line.split("\t")
-        start = int(f[1])
-        end   = int(f[2])
-        motif = f[3]
-        locus_id = f'{f[0]}-{start}-{end}-{motif}'
+        f      = line.split("\t")
+        start  = int(f[1])
+        end    = int(f[2])
+        motif  = f[3]
+        # locus_id = f'{f[0]}:{start}-{end}-{motif}'
 
         if start < lo: continue
         if start > hi: break
 
         ref_seq = fasta.fetch(f[0], start, end)
-        f.append("CATALOG") # add a keyword to distinguish catalog records from sample records
-        yield (start, end, motif, locus_id), f 
+        yield (start, end, motif, ref_seq), f + ["CATALOG"]  # add a sentinel to distinguish catalog records from sample records
 
 
 def remap_gt(gt, amap):
@@ -159,14 +159,17 @@ def remap_gt(gt, amap):
 def count_alleles(gt, alleles, counter, length_based):
     """Count alleles in a GT field, updating counter. If length_based, count by allele length."""
     parts = GT_SPLIT.split(gt)
+    an_value = 0
     for i in range(0, len(parts), 2):
         a = parts[i]
         if a not in (".", ""):
+            an_value += 1
             allele = alleles[int(a)]
             if length_based:
                 counter[len(allele)].update([allele])
             else:
                 counter.update([allele])
+    return an_value
 
 
 def allele_len(allele):
@@ -215,7 +218,7 @@ def consensus(seqs, min_freq=0.0, no_call="N", return_freqs=False):
 
 def tamatr(args):
 
-    cid, catalog, ref_file, segments, keys, tmpdir, length_based = args
+    cid, catalog, ref_file, segments, keys, tmpdir, length_based, gvcf = args
     with PysamWarningCapture(os.devnull):
         tbx   = pysam.TabixFile(catalog)
         fasta = pysam.FastaFile(ref_file)
@@ -240,7 +243,7 @@ def tamatr(args):
             heapq.heapify(heap)
 
             while heap:
-                key = heap[0][0]
+                key   = heap[0][0]
                 group = []
                 locus = None
                 while heap and heap[0][0] == key:
@@ -255,6 +258,7 @@ def tamatr(args):
                 alts  = []
                 cols  = [missing_str] * n
                 ref_allele = None
+                filter = "PASS"
                 if len(group) > 0:
                     first = group[0][1]
                     alts  = set()
@@ -265,6 +269,7 @@ def tamatr(args):
                     alts       = sorted(alts, key=lambda s: (allele_len(s), s))
                     alt_counts = {}
                     gt_values  = {}
+                    an_value   = 0
                     if length_based:
                         alens = sorted(set([len(a) for a in alts]))
                         ref_len = len(first[3])
@@ -279,8 +284,8 @@ def tamatr(args):
                     cols = [missing_str] * n
                     for i, f in group:
                         format    = f[8]
-                        sel_keys  = fmt_cache.get(format)
-                        if sel_keys is None:
+                        sel_fmtkeys  = fmt_cache.get(format)
+                        if sel_fmtkeys is None:
                             fmt_keys = format.split(":")
                             sel_keys = [fmt_keys.index(k) if k in fmt_keys else -1 for k in keys]
                             fmt_cache[format] = sel_keys
@@ -293,8 +298,8 @@ def tamatr(args):
                         row = []
                         for k, s in zip(keys, sel_keys):
                             v = sample[s] if 0 <= s < len(sample) else "."
-                            if k == "GT" and v != ".":
-                                count_alleles(v, [ref_allele] + loc_alts, alt_counts, length_based)
+                            if k == "GT":
+                                an_value += count_alleles(v, [ref_allele] + loc_alts, alt_counts, length_based)
                                 v = remap_gt(v, amap)
                             row.append(v)
                         cols[i-1] = ":".join(row)
@@ -305,45 +310,49 @@ def tamatr(args):
                             consensus_seq = consensus(list(alt_counts[alen].elements()))
                             new_alts[gt_values[alen] - 1] = consensus_seq
                         alts = new_alts
-                        if "AN" in first[7]:
-                            an_idx = first[7].index("AN=")
-                            sc_idx = first[7].index(";", an_idx) if ";" in first[7][an_idx:] else len(first[7])
-                            first[7] = first[7][:an_idx] + f'AN={len(alts) + 1}' + first[7][sc_idx:]
                         if "AC" in first[7]:
                             ac_idx = first[7].index("AC=")
                             sc_idx = first[7].index(";", ac_idx) if ";" in first[7][ac_idx:] else len(first[7])
                             ac_value = ",".join([str(len(list(alt_counts[len(a)].elements()))) for a in alts])
                             first[7] = first[7][:ac_idx] + f'AC={ac_value}' + first[7][sc_idx:]
                     elif not length_based:
-                        if "AN" in first[7]:
-                            an_idx = first[7].index("AN=")
-                            sc_idx = first[7].index(";", an_idx) if ";" in first[7][an_idx:] else len(first[7])
-                            first[7] = first[7][:an_idx] + f'AN={len(alts) + 1}' + first[7][sc_idx:]
                         if "AC" in first[7]:
                             ac_idx = first[7].index("AC=")
                             sc_idx = first[7].index(";", ac_idx) if ";" in first[7][ac_idx:] else len(first[7])
                             ac_value = ",".join([str(alt_counts[a]) for a in alts])
                             first[7] = first[7][:ac_idx] + f'AC={ac_value}' + first[7][sc_idx:]
+                    
+                    if "AN" in first[7]:
+                        an_idx = first[7].index("AN=")
+                        sc_idx = first[7].index(";", an_idx) if ";" in first[7][an_idx:] else len(first[7])
+                        first[7] = first[7][:an_idx] + f'AN={an_value}' + first[7][sc_idx:]
+                    else:
+                        first[7] += f';AN={an_value}'
+                    alts = ','.join(alts) if alts else "."
+                    buf.append( "\t".join([first[0], first[1], first[2], first[3], alts, ".", filter, first[7], ":".join(keys), "\t".join(cols)]))
 
                 elif len(group) == 0:
-                    ref_seq = key[-1]
-                    info = f'AC=0;AN=0;MOTIF={key[-1]};START={key[0]};END={key[1]};ID=.;REFCN={(key[1]-key[0])//len(ref_seq)}'
-                    first = [locus[0], str(int(locus[1])+1), '.', ref_seq, '0', 'FAIL', '.', info]
+                    if gvcf:
+                        ref_seq = key[3]
+                        info = f'AC=0;AN=0;MOTIF={key[2]};START={key[0]};END={key[1]};ID=.;REFCN={(key[1]-key[0])//len(ref_seq)}'
+                        filter = "FAIL"
+                        buf.append( "\t".join([locus[0], str(int(locus[1])+1), '.', ref_seq, '.', '.', filter, info, ":".join(keys), "\t".join(cols)]))
 
-                entry = first[:4] + [",".join(alts) or "."] + [".", "PASS", first[7], ":".join(keys)] + cols
-                buf.append( "\t".join(entry) + "\n")
                 if len(buf) >= FLUSH_EVERY:
-                    out.write("".join(buf).encode())
+                    out.write("\n".join(buf).encode())
+                    out.write("\n".encode())
                     buf.clear()
         if buf:
-            out.write("".join(buf).encode())
+            out.write("\n".join(buf).encode())
+            out.write("\n".encode())
+            buf.clear()
 
     tbx.close()
     fasta.close()
     return cid, out_path
 
 
-def splitfile_threads(tbx, contigs, threads):
+def splitfile_threads(regions, contigs, threads):
     """
     split the input region file into per-thread chunks for parallel processing.
 
@@ -354,7 +363,7 @@ def splitfile_threads(tbx, contigs, threads):
     """
 
     with PysamWarningCapture(os.devnull):
-        tbx = pysam.TabixFile(tbx)
+        tbx = pysam.TabixFile(regions)
     total_loci = 0
     for contig in contigs:
         for _ in tbx.fetch(contig):
@@ -368,39 +377,57 @@ def splitfile_threads(tbx, contigs, threads):
     cur_chunk   = []
     chrom       = None
     start_coord = None
-
-    _start, _end = None, None
+    max_end     = 0
 
     for contig in contigs:
         first_in_contig = True
+        itr = tbx.fetch(contig)
 
-        fields = None
-        for row in tbx.fetch(contig):
+        for row in itr:
             fields = row.split('\t')
             line_count += 1
-            if first_in_contig and _start == int(fields[1]) and _end == int(fields[2]):
-                continue  # skip duplicate rows
 
             if first_in_contig:
                 chrom       = fields[0]
                 start_coord = (int(fields[1]), int(fields[2]))
+                max_end     = int(fields[2])
                 first_in_contig = False
+            if int(fields[2]) > max_end:
+                max_end = int(fields[2])
 
-            if len(fetcher) < threads - 1 and line_count % split_size == 0:
-                end_coord = (int(fields[1]), int(fields[2]))
-                cur_chunk.append([chrom, start_coord, end_coord])
-                fetcher.append(tuple(cur_chunk))
-                cur_chunk       = []
-                line_count      = 0
-                first_in_contig = True
+            if len(fetcher) < threads - 1 and line_count >= split_size:
+                while True:
+                    try: row = next(itr)
+                    except StopIteration:
+                        end_coord = (int(fields[1]), int(fields[2]))
+                        cur_chunk.append([chrom, start_coord, end_coord])
+                        fetcher.append(tuple(cur_chunk))
+                        cur_chunk       = []
+                        start_coord     = None
+                        line_count      = 0
+                        first_in_contig = True
+                        break
+                    _fields = row.split('\t')
 
-            _start, _end = int(fields[1]), int(fields[2])
+                    if int(_fields[1]) > max_end:
+                        end_coord = (int(fields[1]), int(fields[2]))
+                        cur_chunk.append([chrom, start_coord, end_coord])
+                        fetcher.append(tuple(cur_chunk))
+                        cur_chunk       = []
+                        start_coord     = (int(_fields[1]), int(_fields[2]))
+                        line_count      = 1
+                        first_in_contig = False
+                        break
+                    else:
+                        max_end = max(max_end, int(_fields[2]))
+                        fields = _fields
 
         if not first_in_contig:
             end_coord = (int(fields[1]), int(fields[2]))
             cur_chunk.append([chrom, start_coord, end_coord])
 
     fetcher.append(tuple(cur_chunk)) # pad with empty chunks if needed
+    tbx.close()
     return fetcher, total_loci
 
 
@@ -416,6 +443,7 @@ def run_merge(args):
 
     catalog = args.regions
     fasta   = args.fasta
+    gvcf    = args.gvcf
 
     hdr0 = None
     contigs, seen, samples = [], set(), []
@@ -445,7 +473,7 @@ def run_merge(args):
 
     tmpdir = tempfile.mkdtemp(prefix="trmerge_", dir=os.path.dirname(os.path.abspath(args.out)))
     try:
-        jobs = [(i, catalog, fasta, segs, keys, tmpdir, args.length_based) for i, segs in enumerate(fetcher)]
+        jobs = [(i, catalog, fasta, segs, keys, tmpdir, args.length_based, gvcf) for i, segs in enumerate(fetcher)]
         with Pool(min(args.threads, len(jobs)), initializer=init_worker, initargs=(paths,)) as pool:
             results = dict(pool.imap_unordered(tamatr, jobs))
 
