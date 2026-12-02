@@ -28,9 +28,10 @@ assigned `H1`/`H2`/`OL` label, and alignment STRAND. It does not require
 
 By default, each alignment produces `<alignment_stem>.vcf` in the working
 directory. Use `-o sample.vcf` for one alignment. For multiple alignments,
-create the output directory first and use `-o results/`; automatic directory
-creation is not present in this checkout. `-o results.vcf` with multiple
-inputs likewise uses the existing `results/` directory.
+use `-o results/` to select an output directory; missing directories are
+created automatically. `-o results.vcf` uses `results/` for multiple inputs.
+Input filename stems must be unique; duplicate sample names are rejected
+before writing outputs to prevent overwrites.
 
 `--debug-mode` / `-log` writes `<output_stem>_debug.log`. Worker fragments are
 merged into one log per sample. The file can be empty if no locus has enough
@@ -38,7 +39,7 @@ supporting reads. A new run replaces earlier debug entries.
 
 Console output is separate: progress and errors use stderr, while tag
 detection messages use stdout. Use `>run.log 2>&1` to capture both. The
-current `CPU time` label is elapsed wall-clock time.
+`Elapsed time` label reports wall-clock time.
 
 ## What happens when the BAM is empty?
 
@@ -49,15 +50,10 @@ not mean homozygous reference genotypes.
 
 ## Current code limitations
 
-- Multi-base CIGAR `X` runs currently contribute only their first mismatch to
-  SNP collection. Extended-CIGAR input can therefore lose phasing information.
-
 - Convert SAM to sorted, indexed BAM first. The parser accepts the SAM format
   name, but regional fetching fails for SAM.
-- Create output directories before invoking genotype. Parent directories are
-  not created automatically.
-- Merge's explicit `--contigs` and `--format-keys` options currently fail;
-  use defaults. See the [merge limitations](merge_usage.md#current-implementation-limitations)
-  for contig coverage, symbolic deletion, and catalog-only REFCN limitations.
+- Merge defaults to contigs in the input VCF indexes. Use `--contigs` to select
+  catalog-only contigs explicitly when using `--gvcf`; see the
+  [merge guide](merge_usage.md#list-options-and-missing-loci).
 - The Dockerfile still targets Python 3.9 and an old source layout; use the
   Python installation instructions in the [README](../README.md).
