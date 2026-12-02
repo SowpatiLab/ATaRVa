@@ -71,11 +71,11 @@ def tabix_check(path):
 
 def check_alnfile(bamfile, args):
     """
-    check the alignment file for tags and determine the genotyping mode (SRS or LRS)
+    Inspect alignment tags and estimate the read length used for region splitting.
 
     :param bamfile: path to the alignment file
     :param args: command line arguments
-    :returns: srs (boolean) - True if SRS mode, False if LRS mode
+    :returns: sampled mean read length, or 0.0 when no eligible mapped reads are found
     """
     n_reads   = 0
     aln_file  = pysam.AlignmentFile(bamfile, args.aln_format, reference_filename=args.fasta)
@@ -101,4 +101,4 @@ def check_alnfile(bamfile, args):
             break
 
     aln_file.close()
-    return bases/n_reads if n_reads > 0 else None
+    return bases/n_reads if n_reads > 0 else 0.0
