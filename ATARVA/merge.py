@@ -6,13 +6,13 @@ splitting work into chunks with ~equal numbers of loci.
 Strategy
   * inputs: bgzipped + tabix-indexed single-sample VCFs from the SAME locus catalog
   * catalog: catalog file
-  * a reference fasta file is required with the catalog is provided 
-  * a reference VCF is scanned once to place chunk boundaries every K loci;
-    chunks may span contigs (list of (contig, lo, hi) segments, lo <= POS < hi)
+  * an indexed reference FASTA is required with the catalog
+  * the catalog is scanned to place chunk boundaries;
+    chunks may span contigs, with inclusive zero-based catalog-start bounds
   * each worker opens all inputs once, k-way merges its segments with a heap,
     and writes a BGZF-compressed part file
   * parts are concatenated byte-wise (valid BGZF) in chunk order and tabix-indexed
-  * locus key = (POS, END, REF, TRID/ID); ALT alleles unioned by sequence, GT remapped
+  * locus key = (START, END, MOTIF, REF); ALT alleles unioned by sequence, GT remapped
   * missing loci -> ./.
 
 Requirements: pysam.   For thousands of inputs:  ulimit -n 65536
@@ -65,9 +65,10 @@ def merge_parser(subparsers):
     required.add_argument('-o', '--out',  type=str,  required=True, metavar='<FILE>', help="output bgzipped VCF path; .gz is appended if absent and a tabix index is created")
 
     optional = parser.add_argument_group('Optional arguments')
-    optional.add_argument('--contigs',       nargs='+', help="contigs to merge [default: contigs present in input VCF indexes]")
+    optional.add_argument('--contigs',       nargs='+', help="contigs to merge, e.g. chr1 chr12 [default: contigs present in input VCF indexes]")
     optional.add_argument('--format-keys',   nargs='+', metavar='<STR>', default=','.join(DEFAULT_KEYS), help=f"FORMAT keys to keep in output. GT is by default part of the"
-                                                                                                               f" output. (default: {','.join(DEFAULT_KEYS)}).")
+                                                                                                              f" output. (default: {','.join(DEFAULT_KEYS)}).")
+
     optional.add_argument('--length-based',  action='store_true', help="Merge genotypes based on their lengths instead of their sequence. "
                                                                        "Please note that this option leads to loss of sequence information of "
                                                                        "individual alleles as a consensus is generated for alleles of the same length. (default: False)")
@@ -104,7 +105,7 @@ def sample_name(header_lines):
 
 
 def vcf_iter(tbx, contig, lo, hi):
-    """Yield (key, fields) for records with lo <= POS < hi (hi=None -> open end)."""
+    """Yield (key, fields) for VCF records whose zero-based START is in [lo, hi]."""
     try:
         it = tbx.fetch(contig, lo, hi + 1)        # end is exclusive in pysam tbx.fetch
     except ValueError:  # contig absent in this file
@@ -127,7 +128,7 @@ def vcf_iter(tbx, contig, lo, hi):
 
 
 def catalog_iter(tbx, contig, lo, hi, fasta):
-    """Yield (key, fields) for records with lo <= POS < hi (hi=None -> open end)."""
+    """Yield (key, fields) for catalog records whose zero-based start is in [lo, hi]."""
     try:
         it = tbx.fetch(contig, lo, hi + 1)      # end is exclusive in pysam tbx.fetch
     except ValueError:  # contig absent in this file
@@ -448,7 +449,8 @@ def run_merge(args):
 
     fetcher, total_loci = splitfile_threads(catalog, contigs, args.threads)
 
-    print(f"Reference loci: {total_loci}; threads: {args.threads} (~{-(-total_loci // len(fetcher))} loci each)", file=sys.stderr)
+    print(f"Reference loci: {total_loci}; workers: {min(args.threads, len(fetcher))}; "
+          f"chunks: {len(fetcher)} (~{-(-total_loci // len(fetcher))} loci per chunk)", file=sys.stderr)
 
     tmpdir = tempfile.mkdtemp(prefix="trmerge_", dir=os.path.dirname(os.path.abspath(args.out)))
     try:
