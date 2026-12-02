@@ -9,30 +9,9 @@
 * [Output format](#output-format)
 
 ## Usage
-The help message and available subcommands can be accessed using
 
-```bash
-$ atarva -h
-#  or
-$ atarva --help
-```
-which gives the following output
-
-```
-ATaRVa - Analysis of Tandem Repeat Variants
-Sowpati Lab & Dashnow Lab
-
-Usage:
-    atarva [OPTIONS] <COMMAND>
-
-Commands:
-  genotype  Tandem Repeat Genotyper
-  merge     Merge ATaRVa VCF files
-
-Options:
-  -h, --help     Print help
-  -v, --version  Print version
-```
+Run `atarva genotype --help` to see the genotyping options, or `atarva --help`
+to list all subcommands.
 
 ## Required Inputs: Overview and Preprocessing
 `atarva genotype` accepts read alignments and a TR region catalogue of interest and outputs a variant file with genotype information, including the consensus sequence, allele length, and decomposed motifs.
@@ -431,7 +410,7 @@ In all the above examples, the output of ATaRVa is saved to input.vcf unless -o 
 ## Output format
 
 ### `-o or --vcf`
-**Expects**: *STRING (to be used as filename)*<br>
+**Expects**: *STRING (filename for one input, directory for multiple inputs)*<br>
 **Default**: *Input Alignment Filename + .vcf*<br>
 Without `-o`, each input alignment produces a VCF named after the alignment's
 filename stem, such as `input.vcf` for `input.bam`. With multiple input
