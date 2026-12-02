@@ -1,6 +1,9 @@
 ## Changelog
 
 ### Unreleased
+* Clarified Docker engine prerequisites, optional Buildx configuration checks, separate reference/data mounts, index files, and output locations.
+* Added GNU autotools for Parasail source builds on ARM64 and a native Parasail alignment smoke check to the Docker image.
+* Rebuilt the Docker recipe around Python 3.12 and the local checkout, with the installed CLI entry point, native SSW library, and build-time smoke checks. Added data-mount examples and a restricted build context.
 * Fixed merge worker boundaries dropping final loci and cached FORMAT indexes using stale columns.
 * Preserved symbolic deletions in length-based merge and corrected catalog-only gVCF reference copy numbers.
 * Fixed space/comma-separated merge list options, always including GT first.
@@ -8,7 +11,7 @@
 * Clamped neighbor fetches at contig starts and selected long-consensus lengths numerically.
 * Documented the current `--detailed` per-read report, including its `_reads.tsv` name and STRAND column.
 * Updated CLI help and guides for current flags, amplicon defaults, VCF fields, and output-directory behavior.
-* Documented remaining SAM fetching and Docker limitations.
+* Documented the remaining SAM regional-fetching limitation.
 * Aligned Python installation metadata with the Python 3.10 source minimum and NumPy 1.26.4's Python 3.12 support ceiling.
 * Corrected README copies, local documentation links, image names, and executable CLI examples.
 

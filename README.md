@@ -52,13 +52,27 @@ $ deactivate
 ```
 Both of the methods add a console command `atarva`, which can be executed from any directory
 
-**NOTE: This tool has been tested and is recommended to be used with Python versions between 3.10 or newer**
+Use Python **3.10–3.12**, matching the package's supported Python range.
 
 ### Docker installation
-ATaRVa can also be installed using the provided **Docker** image with the following steps:
+Build from the repository root, containing `Dockerfile`, `pyproject.toml`, and
+`ATARVA/`. The image installs this local checkout and its dependencies using
+Python 3.12. A host Python environment is not required.
+
 ```bash
-$ cd ATaRVa
-$ docker build --network host -t atarva
+docker info
+docker build -t atarva .
+docker run --rm atarva --help
+docker run --rm atarva genotype --help
+docker run --rm atarva merge --help
+```
+
+With a recent Buildx installation, you can check the build configuration
+before building:
+
+```bash
+docker buildx version
+docker buildx build --check .
 ```
 
 ## Usage
