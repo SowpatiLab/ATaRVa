@@ -1,7 +1,7 @@
 import numpy as np
 
 from ATARVA.operation_utils import match_jump, deletion_jump, N_jump, insertion_jump, B_jump
-from ATARVA.md_utils import parse_mdtag, make_checker
+from ATARVA.md_utils import parse_mdtag, make_checker, mask_indel_snps
 from ATARVA.structures import SNP
 
 def subex(ref, query):
@@ -69,7 +69,7 @@ def parse_cigar(cooper, read):
     qseq       = read.query_sequence
     qquals     = read.query_qualities
 
-    no_snp_range = 3
+    no_snps = mask_indel_snps(read, cooper_read_data[read_index])
 
     # The *_jump helpers return 0 without side effects when the operation ends before the
     # flank start of loci_coords[repeat_index], or when every locus has been passed.
@@ -85,7 +85,6 @@ def parse_cigar(cooper, read):
             deletion_len = cigar[1]
             if not haploid:
                 cooper_read_data[read_index].dels.extend([rpos, rpos + deletion_len])
-                cooper_read_data[read_index].no_snps.update(range(rpos-no_snp_range, rpos + deletion_len + 1 + no_snp_range))
             rpos += deletion_len
             if repeat_index < n_loci and rpos >= loci_coords[repeat_index][0]:
                 repeat_index += deletion_jump(read, rpos, qpos, deletion_len, repeat_index, locus_query_range,
@@ -101,7 +100,6 @@ def parse_cigar(cooper, read):
 
         elif cigar[0] == 1:     # insertion
             insert_positions[rpos] = cigar[1]
-            cooper_read_data[read_index].no_snps.update(range(rpos-no_snp_range, rpos + 1 + no_snp_range))
             insert_len = cigar[1]
             homopolymer_insert = False
             if len(set(qseq[qpos:qpos+insert_len])) == 1: homopolymer_insert = True
@@ -113,7 +111,6 @@ def parse_cigar(cooper, read):
 
         elif cigar[0] == 9:     # B
             insert_positions[rpos] = cigar[1]
-            cooper_read_data[read_index].no_snps.update(range(rpos-no_snp_range, rpos + 1 + no_snp_range))
             insert_len = cigar[1]
             homopolymer_insert = False
 
@@ -132,7 +129,7 @@ def parse_cigar(cooper, read):
 
                 substitutions = subex(ref_sequence, query_sequence)
                 for sub_pos in substitutions:
-                    if checker(rpos + sub_pos):
+                    if rpos + sub_pos in no_snps or checker(rpos + sub_pos):
                         continue
                     sub_nuc  = query_sequence[sub_pos]
                     sub_qual = qquals[qpos + sub_pos]
@@ -167,7 +164,7 @@ def parse_cigar(cooper, read):
             if not haploid:
                 for offset in range(match_len):
                     sub_pos = rpos + offset
-                    if checker(sub_pos):
+                    if sub_pos in no_snps or checker(sub_pos):
                         continue
                     sub_nuc  = qseq[qpos + offset]
                     sub_qual = qquals[qpos + offset]

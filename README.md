@@ -86,7 +86,7 @@ $ atarva --help
 which gives the following output
 
 ```
-ATaRVa - Analysis of Tandem Repeat Variants
+ATaRVa - Analysis of Tandem Repeat Variantion
 Sowpati Lab & Dashnow Lab
 
 Usage:

@@ -69,10 +69,12 @@ def record_ref_snps(cooper, new_reads, locus_start, locus_end):
 
     for read_index in new_reads:
         read = reads[read_index]
+        no_snps = read.no_snps
 
         # only SNPs overlapping this read: O(log n) instead of a linear scan
         candidates = [pos for pos in window[bisect_left(window, read.start):
-                            bisect_right(window, read.end)] if pos not in read.ref_snps]
+                            bisect_right(window, read.end)]
+                      if pos not in read.ref_snps and pos not in no_snps]
         if not candidates:
             continue
 

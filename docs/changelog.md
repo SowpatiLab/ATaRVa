@@ -17,6 +17,7 @@
 
 Historical entries below describe behavior at the time of each release;
 use the current usage guides for the available flags and defaults.
+* Applied a shared 3-base indel exclusion mask to CIGAR, MD, and CS SNP detection before collecting SNP evidence, including reference-support counting.
 
 ### v0.9.5
 * Fixed missing entries bug in merged VCF file. Added length-based merging option in VCF merging.
