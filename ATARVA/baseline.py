@@ -345,7 +345,7 @@ class Cooper:
                 if raw_cigar[0][0]  == 4 and softclip_mode: start_softclip = raw_cigar[0][1]
                 if raw_cigar[-1][0] == 4 and softclip_mode: end_softclip   = raw_cigar[-1][1]
                 fetch_start = max(0, raw_read.reference_start - start_softclip)
-                fetch_end   = min(raw_read.reference_end + end_softclip, last_coords[1])
+                fetch_end   = raw_read.reference_end + end_softclip    # whole read: read.loci must include loci past the chunk end
 
                 # --- flush completed loci ---
                 while self.cooper_loci_ends and fetch_start - DROP_DISTANCE > self.cooper_loci_ends[0]:
@@ -433,7 +433,7 @@ class Cooper:
                     if locus_start < first_coords[0]:
                         continue
                     if locus_start >= last_coords[1]:
-                        break
+                        continue    # outside this chunk: not genotyped here, but kept in read.loci
 
                     if not (first_coords[0] <= locus_start and locus_end <= last_coords[1]):
                         continue
