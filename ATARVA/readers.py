@@ -1,5 +1,8 @@
 import pysam
 import sys
+from pathlib import Path
+from shlex import quote
+
 
 def fasta_check(path):
     """
@@ -36,11 +39,13 @@ def bam_check(path, aln_format, fasta):
                 # print(f"Alignment file sort order: {sort_order}")
             else:
                 print(f"Alignment file sort order: {sort_order}. It should be sorted by \'coordinate\'!!", file=sys.stderr)
-                print(f"Use: samtools sort sorted_{path.split('/')[-1]} {path.split('/')[-1]}", file=sys.stderr)
+                output = Path(path).with_name(f"sorted_{Path(path).stem}.bam")
+                print(f"Use: samtools sort -o {quote(str(output))} {quote(str(path))}", file=sys.stderr)
                 sys.exit(1)
         else:
             print("No sort order specified in the header.", file=sys.stderr)
-            print(f"Use: samtools sort sorted_{path.split('/')[-1]} {path.split('/')[-1]}", file=sys.stderr)
+            output = Path(path).with_name(f"sorted_{Path(path).stem}.bam")
+            print(f"Use: samtools sort -o {quote(str(output))} {quote(str(path))}", file=sys.stderr)
             sys.exit(1)
 
         b.close()
@@ -80,25 +85,32 @@ def check_alnfile(bamfile, args):
     n_reads   = 0
     aln_file  = pysam.AlignmentFile(bamfile, args.aln_format, reference_filename=args.fasta)
     bases     = 0
+    annotation = None
     for read in aln_file.fetch():
         if (read.flag & 0X400) or (read.flag & 0X100): continue 
 
         n_reads += 1
         bases   += read.query_length
         if read.has_tag('cs'):
-            print("CS tag detected. Processing using CS tag...\n")
+            annotation = 'cs tag'
             break
         elif (read.cigarstring != None) and (('X' in read.cigarstring) or ('=' in read.cigarstring)):
-            print("CIGAR(X/=) tag detected. Processing using CIGAR(X/=) tag...\n")
+            annotation = 'extended CIGAR (= / X operations)'
             break
         elif read.has_tag('MD'):
-            print("MD tag detected. Processing using MD tag...")
-            print("Include CS tag or CIGAR tag with 'X/=' for faster processing.\n")
+            annotation = 'MD tag'
             break
         if n_reads > 1000:
-            print(f"No tags detected in {bamfile.split('/')[-1]}. Processing without tags...")
-            print("Include the CS tag, MD tag, or CIGAR tag with 'X/=' for faster processing.\n")
             break
 
     aln_file.close()
+    if not n_reads:
+        print(f"No eligible mapped reads found in {bamfile}; read-length estimate: 0 bp.", file=sys.stderr)
+    elif annotation:
+        print(f"Detected {annotation} in a sampled read from {bamfile}. "
+              "Each read is parsed using its available alignment annotations.", file=sys.stderr)
+    else:
+        noun = 'read' if n_reads == 1 else 'reads'
+        print(f"No cs/MD tags or extended CIGAR detected in {n_reads} sampled {noun} from {bamfile}. "
+              "Reads without these annotations use reference comparison.", file=sys.stderr)
     return bases/n_reads if n_reads > 0 else 0.0
