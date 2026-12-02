@@ -104,6 +104,7 @@ def check_alnfile(bamfile, args):
             break
 
     aln_file.close()
+
     if not n_reads:
         print(f"No eligible mapped reads found in {bamfile}; read-length estimate: 0 bp.", file=sys.stderr)
     elif annotation:
@@ -113,4 +114,5 @@ def check_alnfile(bamfile, args):
         noun = 'read' if n_reads == 1 else 'reads'
         print(f"No cs/MD tags or extended CIGAR detected in {n_reads} sampled {noun} from {bamfile}. "
               "Reads without these annotations use reference comparison.", file=sys.stderr)
+
     return bases/n_reads if n_reads > 0 else 0.0

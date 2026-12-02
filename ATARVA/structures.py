@@ -201,6 +201,7 @@ class ExtendedRead(pysam.AlignedSegment):
         # integer sum is exact, so this equals int(sum(quals)/len(quals))
         ext.mean_qual              = int(int(np.frombuffer(quals, dtype=np.uint8).sum(dtype=np.int64)) / len(quals)) if quals else 0
         ext.loci                   = []
+        ext.loci_checker           = None     # set by update_snps: is a position inside any of read.loci
         ext.loci_coords            = []
         ext.loci_keys              = []
         ext.loci_data              = dict()
