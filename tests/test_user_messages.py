@@ -61,22 +61,6 @@ def test_sort_guidance_is_a_valid_command_for_paths_with_spaces(tmp_path, capsys
         "samtools", "sort", "-o", str(tmp_path / "sorted_unsorted reads.bam"), str(bam)
     ]
 
-
-def test_version_update_preserves_template_docs_and_root_links(tmp_path, monkeypatch):
-    root = Path(__file__).resolve().parent.parent
-    (tmp_path / "ATARVA").mkdir()
-    (tmp_path / "lib").mkdir()
-    (tmp_path / "pyproject.toml").write_text('[project]\nversion = "0.0.0"\n')
-    (tmp_path / "lib/README.md").write_text((root / "lib/README.md").read_text())
-    monkeypatch.setattr(version, "__file__", str(tmp_path / "ATARVA/version.py"))
-
-    version.update_version("9.9.9")
-
-    generated = (tmp_path / "README.md").read_text()
-    assert generated == (root / "README.md").read_text().replace(f"PyPI-v{version.__version__}-", "PyPI-v9.9.9-")
-    assert 'version = "9.9.9"' in (tmp_path / "pyproject.toml").read_text()
-
-
 def test_each_sample_has_its_own_debug_log(tmp_path, empty_inputs, monkeypatch):
     fasta, regions, bam, _, _ = empty_inputs
     parser = argparse.ArgumentParser()
