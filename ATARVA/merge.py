@@ -57,22 +57,22 @@ def merge_parser(subparsers):
     parser._action_groups.pop()
 
     required = parser.add_argument_group('Required arguments')
-    required.add_argument('-i', '--vcfs', nargs='+', required=True, metavar="<FILE>", help="ATaRVa output VCF files to be merged.")
+    required.add_argument('-i', '--vcfs', nargs='+', required=True, metavar="<FILE>", help="bgzipped, tabix-indexed single-sample ATaRVa VCF files to merge")
     required.add_argument('-r', '--regions',         required=True, metavar='<FILE>', help="bgzipped + tabix-indexed regions file. Prepare: sort with bedtools"
                                                                                            "→ bgzip → tabix index. Include with reference fasta file.")
-    required.add_argument('-f', '--fasta',           required=True, metavar='<FILE>', help="input reference fasta file. requed if --regions is provided. "
+    required.add_argument('-f', '--fasta',           required=True, metavar='<FILE>', help="input reference fasta file. Required with the regions catalog. "
                                                                                            "Prepare: samtools faidx.")
-    required.add_argument('-o', '--out',  type=str,  required=True, metavar='<FILE>', help="name of the output file, output is in vcf format.")
+    required.add_argument('-o', '--out',  type=str,  required=True, metavar='<FILE>', help="output bgzipped VCF path; .gz is appended if absent and a tabix index is created")
 
     optional = parser.add_argument_group('Optional arguments')
-    optional.add_argument('--contigs',       nargs='+', help="Contigs to get merged [chr1 chr12 chr22 ..]. If not mentioned every contigs in the region file will be merged.")
+    optional.add_argument('--contigs',       nargs='+', help="contigs to merge [default: contigs present in input VCF indexes]; see usage guide for current list-option limitation")
     optional.add_argument('--format-keys',   nargs='+', metavar='<STR>', default=','.join(DEFAULT_KEYS), help=f"FORMAT keys to keep in output. GT is by default part of the"
-                                                                                                               " output. (default: {','.join(DEFAULT_KEYS)})")
+                                                                                                               f" output. (default: {','.join(DEFAULT_KEYS)}). See usage guide for current list-option limitation.")
     optional.add_argument('--length-based',  action='store_true', help="Merge genotypes based on their lengths instead of their sequence. "
                                                                        "Please note that this option leads to loss of sequence information of "
-                                                                       "individual alleles as a consensus is generated for alleles of the same sequence. (default: False)")
-    optional.add_argument('--gvcf',          action='store_true', help="If set, the output will be a gVCF file. (default: False)")
-    optional.add_argument('-t', '--threads', type=int,  metavar='<INT>', default=1,    help="number of threads. [default: 1]")
+                                                                       "individual alleles as a consensus is generated for alleles of the same length. (default: False)")
+    optional.add_argument('--gvcf',          action='store_true', help="include catalog loci absent from all inputs on the selected contigs [default: False]")
+    optional.add_argument('-t', '--threads', type=int,  metavar='<INT>', default=1,    help="number of worker processes [default: 1]")
 
     if (len(sys.argv) == 2) and (sys.argv[1] == 'merge'):
         parser.print_help()

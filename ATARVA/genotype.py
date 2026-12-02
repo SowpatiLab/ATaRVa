@@ -40,7 +40,7 @@ def genotype_parser(subparsers):
     req = parser.add_argument_group('Required arguments')
     req.add_argument('-f', '--fasta',   required=True, metavar='<FILE>', help='input reference fasta file')
     req.add_argument('-b', '--bam',     required=True, metavar='<FILE>', nargs='+',
-                     help='sample alignment files [SAM | BAM | CRAM]')
+                     help='coordinate-sorted, indexed alignment files [BAM | CRAM]; convert SAM first')
     req.add_argument('-r', '--regions', required=True, metavar='<FILE>',
                      help='bgzipped + tabix-indexed regions file. '
                           'Prepare: sort with bedtools → bgzip → tabix index')
@@ -48,8 +48,8 @@ def genotype_parser(subparsers):
     opt = parser.add_argument_group('Optional arguments')
 
     # Input / Output
-    opt.add_argument('-o', '--vcf',      metavar='<FILE>', default='',    help='output VCF file [default: {input_bam_stem}.vcf]')
-    opt.add_argument('--aln-format',     metavar='<STR>',  default='bam', help='alignment format [cram | bam | sam] [default: bam]')
+    opt.add_argument('-o', '--vcf',      metavar='<FILE>', default='',    help='output VCF filename, or existing directory for multiple samples [default: {input_bam_stem}.vcf]')
+    opt.add_argument('--aln-format',     metavar='<STR>',  default='bam', help='alignment format [bam | cram] [default: bam]; convert SAM to indexed BAM first')
     opt.add_argument('--contigs',        nargs='+',          help='contigs to genotype e.g. chr1 chr12 [default: all]')
     opt.add_argument('--karyotype',      metavar='<STR>',  nargs='+', help='sample karyotypes e.g. XY XX')
 
@@ -65,8 +65,7 @@ def genotype_parser(subparsers):
     opt.add_argument('--snp-count',      metavar='<INT>',   type=int,   default=3,    help='number of SNPs for phasing [default: 3]')
     opt.add_argument('--snp-qual',       metavar='<INT>',   type=int,   default=20,   help='min base quality at SNP position [default: 20]')
     opt.add_argument('--phased-frac',    metavar='<FLOAT>', type=float, default=0.6,  help='min fraction  of total spanning reads that are phased [default: 0.6]')
-    opt.add_argument('--cluster-frac',   metavar='<FLOAT>', type=float, default=0.2,  help='min fraction  of total spanning reads that are phased to one cliuster'
-                                                                                           '[default: 0.2, amplicon mode: 0.1]')
+    opt.add_argument('--cluster-frac',   metavar='<FLOAT>', type=float, default=0.2,  help='minimum fraction of spanning reads supporting each cluster [default: 0.2]')
     opt.add_argument('--haplotag',       metavar='<STR>',               default=None, help='haplotag for phasing e.g. HP [default: None]')
 
     # Methylation
@@ -79,11 +78,10 @@ def genotype_parser(subparsers):
                                                                    " first uses KDE modeling for genotyping [default: False]")
     
     # Misc
-    opt.add_argument('-t',   '--threads',      metavar='<INT>',     type=int, default=1, help='number of threads [default: 1]')
-    opt.add_argument('-log', '--debug-mode',   action='store_true', default=False, help='write debug messages to log file')
-    opt.add_argument('--detailed',       action='store_true', default=False, help='write read level information for each locus to separate file')
-    opt.add_argument('--strict',         action='store_true', help="strict mode: stick to the coordinates in the reference catalog. If flank is greater than 0"
-                                                                   " and there are indels in the flanking regions, the locus is flagged for format FV as 1. [Default: False]")
+    opt.add_argument('-t',   '--threads',      metavar='<INT>',     type=int, default=1, help='number of worker processes [default: 1]')
+    opt.add_argument('-log', '--debug-mode',   action='store_true', default=False, help='write locus diagnostics to <output_stem>_debug.log')
+    opt.add_argument('--detailed',       action='store_true', default=False, help='write per-read allele, methylation, and strand information to <output_stem>_reads.tsv')
+    opt.add_argument('--strict',         action='store_true', help='retain catalog boundaries; set FV=1 when a flanking insertion would extend the allele [default: False]')
     opt.add_argument('--gvcf',           action='store_true', help="gvcf mode: write gVCF output. Include all loci from the reference catalog in the VCF. [Default: False]")
 
     # Version
