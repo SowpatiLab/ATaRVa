@@ -183,21 +183,25 @@ def parse_cigar(cooper, read):
         elif cigar[0] == 8: # substitution (difference)
             has_subop = True
             match_len = cigar[1]
-            if (not haploid) and (not checker(rpos)):
-                sub_nuc  = qseq[qpos]
-                sub_qual = qquals[qpos]
-                if sub_qual >= snp_qual_cutoff:
-                    cooper_read_data[read_index].snps.add(rpos)
-                    if rpos not in snp_data:
-                        snp_data[rpos] = SNP(cov = 1, sub = { sub_nuc: {read_index} }, qual={ read_index: sub_qual })
-                        cooper_sorted_snps.add(rpos)
-                    else:
-                        snp_data[rpos].cov += 1
-                        snp_data[rpos].qual[read_index] = sub_qual
-                        if sub_nuc in snp_data[rpos].sub: 
-                            snp_data[rpos].sub[sub_nuc].add(read_index)
+            if not haploid:
+                for offset in range(match_len):
+                    sub_pos = rpos + offset
+                    if checker(sub_pos):
+                        continue
+                    sub_nuc  = qseq[qpos + offset]
+                    sub_qual = qquals[qpos + offset]
+                    if sub_qual >= snp_qual_cutoff:
+                        cooper_read_data[read_index].snps.add(sub_pos)
+                        if sub_pos not in snp_data:
+                            snp_data[sub_pos] = SNP(cov = 1, sub = { sub_nuc: {read_index} }, qual={ read_index: sub_qual })
+                            cooper_sorted_snps.add(sub_pos)
                         else:
-                            snp_data[rpos].sub[sub_nuc] = {read_index}
+                            snp_data[sub_pos].cov += 1
+                            snp_data[sub_pos].qual[read_index] = sub_qual
+                            if sub_nuc in snp_data[sub_pos].sub:
+                                snp_data[sub_pos].sub[sub_nuc].add(read_index)
+                            else:
+                                snp_data[sub_pos].sub[sub_nuc] = {read_index}
 
             qpos += match_len; rpos += match_len
             if repeat_index < n_loci and rpos >= loci_coords[repeat_index][0]:
