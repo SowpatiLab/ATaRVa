@@ -1,0 +1,12 @@
+# Send only the files needed to install the package.
+**
+!Dockerfile
+!.dockerignore
+!pyproject.toml
+!README.md
+!LICENSE
+!ATARVA/
+!ATARVA/**
+**/__pycache__/
+**/*.py[cod]
+**/.DS_Store

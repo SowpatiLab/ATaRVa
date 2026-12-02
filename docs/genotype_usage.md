@@ -402,8 +402,11 @@ atarva genotype -f ref.fa -b input.bam -r regions.bed.gz -o sample.vcf --detaile
 This writes `sample.vcf`, `sample_reads.tsv`, `sample_debug.log`, and the
 combined console log `run.log`.
 
-For the current Docker recipe limitations, see the
-[known limitations in the FAQ](FAQs.md#current-code-limitations).
+For container builds and data-mount examples, see the
+[Docker installation instructions](../README.md#docker-installation).
+When the reference and alignments are in different host directories, mount
+both and use their container paths in `-f`, `-b`, `-r`, and `-o`. The host
+directory mounted at `/data` receives outputs written under `/data`.
 
 In all the above examples, the output of ATaRVa is saved to input.vcf unless -o is specified.
 

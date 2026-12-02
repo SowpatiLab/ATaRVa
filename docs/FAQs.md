@@ -55,5 +55,17 @@ not mean homozygous reference genotypes.
 - Merge defaults to contigs in the input VCF indexes. Use `--contigs` to select
   catalog-only contigs explicitly when using `--gvcf`; see the
   [merge guide](merge_usage.md#list-options-and-missing-loci).
-- The Dockerfile still targets Python 3.9 and an old source layout; use the
-  Python installation instructions in the [README](../README.md).
+
+## How do I run ATaRVa in Docker?
+
+Start Docker's engine and check `docker info`, then build from the repository
+root with `docker build -t atarva .`. The image uses Python 3.12 and starts the
+installed `atarva` command. A recent Buildx installation is required for the
+optional `docker buildx build --check .` configuration check.
+
+Mount your data directory at `/data` so the container can read inputs and
+write outputs. If the reference is elsewhere, mount that directory too,
+for example at `/references` with `:ro`. Use `/data/...` and `/references/...`
+in the ATaRVa arguments. Host paths are accessible only through a mount.
+Keep input indexes in the corresponding mounted directories. See the
+[build, smoke-test, and data-mount examples](../README.md#docker-installation).
