@@ -113,6 +113,9 @@ class Cooper:
             if args.debug_mode: self.logfile = f'{hidden}_debug_{thread_idx}.log'
             if args.detailed: self.reads_report_file = f'{hidden}_reads_{thread_idx}.tsv'
 
+        if args.debug_mode:
+            Path(self.logfile).write_text('')
+
         with PysamWarningCapture(self.logfile):
             self.tbx  = pysam.Tabixfile(args.regions)
             self._tbx = pysam.Tabixfile(args.regions)
@@ -142,14 +145,12 @@ class Cooper:
 
         # --- logging ---
         if args.debug_mode:
-            Path(self.logfile).touch()
-            Path(self.logfile).write_text('') # clear log file if it already exists
-            logging.basicConfig(
-                filename = self.logfile,
-                level    = logging.DEBUG,
-                format   = '%(levelname)s - %(message)s'
-            )
-            self.logger = logging.getLogger('ATaRVa_logger')
+            self.logger = logging.getLogger(f'ATaRVa_logger.{sample_idx}.{thread_idx}')
+            self.logger.setLevel(logging.DEBUG)
+            self.logger.propagate = False
+            self.log_handler = logging.FileHandler(self.logfile, mode='a')
+            self.log_handler.setFormatter(logging.Formatter('%(levelname)s - %(message)s'))
+            self.logger.addHandler(self.log_handler)
 
         # --- read-level reporting ---
         if args.detailed:
@@ -209,6 +210,9 @@ class Cooper:
         self._tbx.close()
         self.outhandle.close()
         if args.detailed: self.reads_report_handle.close()
+        if args.debug_mode:
+            self.logger.removeHandler(self.log_handler)
+            self.log_handler.close()
 
     # --- progress reporting ---
     def tick_progress(self, n=1):
