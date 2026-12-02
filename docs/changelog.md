@@ -1,9 +1,14 @@
 ## Changelog
 
 ### Unreleased
+* Fixed merge worker boundaries dropping final loci and cached FORMAT indexes using stale columns.
+* Preserved symbolic deletions in length-based merge and corrected catalog-only gVCF reference copy numbers.
+* Fixed space/comma-separated merge list options, always including GT first.
+* Rejected duplicate input sample stems before output files can be overwritten.
+* Clamped neighbor fetches at contig starts and selected long-consensus lengths numerically.
 * Documented the current `--detailed` per-read report, including its `_reads.tsv` name and STRAND column.
-* Updated CLI help and guides for current flags, amplicon defaults, VCF fields, and existing-output-directory requirements.
-* Documented runtime limitations in multi-base CIGAR X parsing, SAM fetching, explicit merge list options, and symbolic deletion merging.
+* Updated CLI help and guides for current flags, amplicon defaults, VCF fields, and output-directory behavior.
+* Documented remaining SAM fetching and Docker limitations.
 * Aligned Python installation metadata with the Python 3.10 source minimum and NumPy 1.26.4's Python 3.12 support ceiling.
 * Corrected README copies, local documentation links, image names, and executable CLI examples.
 

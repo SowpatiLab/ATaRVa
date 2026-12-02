@@ -99,7 +99,7 @@ $ samtools sort -o sorted_output.bam input.bam
 $ samtools index -b sorted_output.bam
 ```
 
-For faster processing, provide an `MD` or `cs` tag. Extended CIGAR (`=/X`) is also recognized, but multi-base `X` runs currently contribute only their first mismatch to SNP collection; see the [known limitations](FAQs.md#current-code-limitations).
+For faster processing, provide an `MD` or `cs` tag, or extended CIGAR (`=/X`). All eligible mismatches in multi-base `X` runs are considered for SNP collection.
 
 - The `cs` tag is generated using the --cs option when aligning reads with the [minimap2](https://github.com/lh3/minimap2) aligner. (`--cs=short` is preferred over `--cs=long`)
 - The MD tag can be generated using the --MD option in minimap2.
@@ -172,14 +172,18 @@ $ tabix -p bed sorted_output.bed.gz
 ```
 Optional arguments:
   -o <FILE>, --vcf <FILE>
-                        output VCF filename, or existing directory for
-                        multiple samples [default: {input_bam_stem}.vcf]
+                        output VCF filename; with multiple samples, create a
+                        directory (use the filename stem if a suffix is given)
+                        [default: {input_bam_stem}.vcf in the working
+                        directory]
   --aln-format <STR>    alignment format [bam | cram] [default: bam]; convert
                         SAM to indexed BAM first
   --contigs CONTIGS [CONTIGS ...]
                         contigs to genotype e.g. chr1 chr12 [default: all]
   --karyotype <STR> [<STR> ...]
-                        sample karyotypes e.g. XY XX
+                        sample karyotypes e.g. XY XX [default: all XX]; use XY
+                        for haploid samples; the number of karyotypes and
+                        order must match the --bam order
   --map-qual <INT>      minimum mapping quality [default: 5]
   --min-reads <INT>     minimum read coverage at a locus [default: 10]
   --max-reads <INT>     maximum reads per locus [default: 100; 5000 for
@@ -340,7 +344,7 @@ Number of worker processes. Overlapping loci are kept together, so some workers 
 ### `-log or --debug-mode`
 **Expects**: *BOOLEAN*<br>
 **Default**: *False*<br>
-Writes `<output_stem>_debug.log` with per-locus flank-insertion statistics and captured alignment-library warnings. Worker logs are merged and temporary fragments removed. A new run replaces the previous log. The log can be empty if no locus has enough read support. It is separate from console output; capture both console streams with `>run.log 2>&1`. The current `CPU time` label measures elapsed wall-clock seconds.
+Writes `<output_stem>_debug.log` with per-locus flank-insertion statistics and captured alignment-library warnings. Worker logs are merged and temporary fragments removed. A new run replaces the previous log. The log can be empty if no locus has enough read support. It is separate from console output; capture both console streams with `>run.log 2>&1`. The `Elapsed time` label reports wall-clock seconds.
 
 ### `--detailed`
 **Default**: *False*<br>
@@ -420,7 +424,7 @@ This writes `sample.vcf`, `sample_reads.tsv`, `sample_debug.log`, and the
 combined console log `run.log`.
 
 For the current Docker recipe limitations, see the
-[installation notes](../README.md#container-recipe-status).
+[known limitations in the FAQ](FAQs.md#current-code-limitations).
 
 In all the above examples, the output of ATaRVa is saved to input.vcf unless -o is specified.
 
@@ -431,8 +435,10 @@ In all the above examples, the output of ATaRVa is saved to input.vcf unless -o 
 **Default**: *Input Alignment Filename + .vcf*<br>
 Without `-o`, each input alignment produces a VCF named after the alignment's
 filename stem, such as `input.vcf` for `input.bam`. With multiple input
-alignments, `-o` is treated as a directory prefix, after stripping a final
-`.vcf` suffix. The directory must already exist in this checkout:
+alignments, `-o` selects a directory. A filename such as `results.vcf` uses its
+stem, `results/`; an existing directory keeps its name. Missing directories
+are created automatically. Input filename stems must be unique to prevent
+sample output collisions. Duplicate stems are rejected before writing outputs.
 
 ```bash
 mkdir -p results
@@ -440,9 +446,8 @@ atarva genotype -f ref.fa -b first.bam second.bam -r regions.bed.gz -o results/
 ```
 
 This writes `results/first.vcf` and `results/second.vcf`, plus corresponding
-`_reads.tsv` and `_debug.log` files when requested. For one input, use a trailing
-slash to select a directory. Missing output directories are not created
-automatically. Genotype VCFs are plain text; bgzip and index them before merge.
+`_reads.tsv` and `_debug.log` files when requested. For one input, use an existing directory or a trailing
+slash to select a directory. Missing output directories are created automatically. Genotype VCFs are plain text; bgzip and index them before merge.
 
 ATaRVa writes one sample per VCF. The header version is supplied by the installed pysam/HTSlib build. The
 [VCF specification](https://github.com/samtools/hts-specs) describes the

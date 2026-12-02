@@ -715,7 +715,7 @@ class Cooper:
         # --- fetch neighbouring loci ---
         locus_data.neighbors = [
             (int(r.split('\t')[1]), int(r.split('\t')[2]), r.split('\t')[3])
-            for r in self.tbx.fetch(self.chrom, locus.start - self.args.flank, locus.end + self.args.flank)
+            for r in self.tbx.fetch(self.chrom, max(0, locus.start - self.args.flank), locus.end + self.args.flank)
         ]
 
         # --- ensure sorted SNPs are populated ---
