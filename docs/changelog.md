@@ -1,5 +1,23 @@
 ## Changelog
 
+### Unreleased
+* Clarified Docker engine prerequisites, optional Buildx configuration checks, separate reference/data mounts, index files, and output locations.
+* Added GNU autotools for Parasail source builds on ARM64 and a native Parasail alignment smoke check to the Docker image.
+* Rebuilt the Docker recipe around Python 3.12 and the local checkout, with the installed CLI entry point, native SSW library, and build-time smoke checks. Added data-mount examples and a restricted build context.
+* Fixed merge worker boundaries dropping final loci and cached FORMAT indexes using stale columns.
+* Preserved symbolic deletions in length-based merge and corrected catalog-only gVCF reference copy numbers.
+* Fixed space/comma-separated merge list options, always including GT first.
+* Rejected duplicate input sample stems before output files can be overwritten.
+* Clamped neighbor fetches at contig starts and selected long-consensus lengths numerically.
+* Documented the current `--detailed` per-read report, including its `_reads.tsv` name and STRAND column.
+* Updated CLI help and guides for current flags, amplicon defaults, VCF fields, and output-directory behavior.
+* Documented the remaining SAM regional-fetching limitation.
+* Aligned Python installation metadata with the Python 3.10 source minimum and NumPy 1.26.4's Python 3.12 support ceiling.
+* Corrected README copies, local documentation links, image names, and executable CLI examples.
+
+Historical entries below describe behavior at the time of each release;
+use the current usage guides for the available flags and defaults.
+
 ### v0.9.5
 * Fixed missing entries bug in merged VCF file. Added length-based merging option in VCF merging.
 * Added the LPM and LPS tags in format field of the output VCF file to match with v0.7.1. LPM - Longest Pure Motif, LPS - Longest Pure Copy Number.
@@ -21,14 +39,14 @@
 ### v0.9.2
 * Changed `--phasing-read` to `--phased-frac` to specify the minimum fraction of phased reads required for haplotyping. The default value is set to 0.6.
 * Changed `--snp-read` to `--cluster-frac` to specify the minimum fraction of reads required for clustering. The default value is set to 0.2.
-* Removed processing of softclipped and supplementary alignments as defaul. Users can enable this feature using the `--use-softclip` option.
+* Removed processing of softclipped and supplementary alignments by default. Users can enable this feature using the `--use-softclip` option.
 * Included the processing of supplementary alignments along with softclipped portions of the reads.
 * Reintroduced `--locus-wise` and `--amplicon` options for genotyping mode selection.
 * Debugged the merge functionality.
 
 ### v0.9.1
 * Includes a `--strict` mode to ignore the variants in the flank and flag a locus with flanking variations using FV.
-* Inlcuded a option to skip using softclipped portions of the reads for genotyping using `--skip-softclip` option.
+* Included an option to skip using softclipped portions of the reads for genotyping using `--skip-softclip` option.
 * Include phase set number for haplotagged BAMs
 
 ### v0.7.1+ext0.01
@@ -38,8 +56,8 @@
 ### v0.7.1+ext
 * First release. Extended version of ATaRVa with additional features as below.
 * Default processing of the softclipped portions of the read to search for the presence of repeat loci from the catalogs by searching for the flanking sequences.
-* Implements a slightly different version of read-haplogrouping based on the informative SNPs. The reads are heirarchically grouped based on the minimising the Qvalue penalty of the informative SNPs.
-* Added a new option `--rna` to enable genotyping of tandem repeats from RNA-seq data. This option is designed parse the CIGAR string of the typicaly RNA-seq alignment which include introns and other splicing events encoded as N.
+* Implements a slightly different version of read-haplogrouping based on the informative SNPs. The reads are hierarchically grouped based on the minimising the Qvalue penalty of the informative SNPs.
+* Added a new option `--rna` to enable genotyping of tandem repeats from RNA-seq data. This option is designed to parse the CIGAR string of the typically RNA-seq alignment which include introns and other splicing events encoded as N.
 * Added a new option `--instability` which outputs an additional file with allele information from each read at a locus
 * Changed `--format` to `--aln-format` to specify the input format for alignment file.
 

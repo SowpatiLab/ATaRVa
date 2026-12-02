@@ -9,39 +9,18 @@
 * [Output format](#output-format)
 
 ## Usage
-The help message and available subcommands can be accessed using
 
-```bash
-$ atarva -h
-#  or
-$ atarva --help
-```
-which gives the following output
-
-```
-ATaRVa - Analysis of Tandem Repeat Variants
-Sowpati Lab & Dashnow Lab
-
-Usage:
-    atarva [OPTIONS] <COMMAND>
-
-Commands:
-  genotype  Tandem Repeat Genotyper
-  merge     Merge ATaRVa VCF files
-
-Options:
-  -h, --help     Print help
-  -v, --version  Print version
-```
+Run `atarva genotype --help` to see the genotyping options, or `atarva --help`
+to list all subcommands.
 
 ## Required Inputs: Overview and Preprocessing
-`atarva genotype` accepts read alignments and a TR region catalogue of interest and output a variant file with genotype information, including the consensus sequence, allele length, and decomposed motifs.
+`atarva genotype` accepts read alignments and a TR region catalogue of interest and outputs a variant file with genotype information, including the consensus sequence, allele length, and decomposed motifs.
 
 Overview of the ATaRVa workflow:
 1. ATaRVa processes the input BAM/CRAM file read-wise, assuming that most long reads span multiple TR loci.
 2. After identifying the flank alignments and adjustment of any flanking indels in each read, ATaRVa calculates allele length for a locus across all spanning reads.
-3. Next, ATaRVa phases reads into haplotypes. ATaRVa attempts to group reads using nearby informative SNVs. If SNP-based genotyping is unsuccessful, it uses HDBSCAN clustering based on allele length and edit distance from the reference (KDE clustering for amplicon mode). If the input file is already phased the input haplotag can be specified with --haplotag.
-4. It derives consensus allele sequences for each haplotype using partial order alignment, decomposes each TR allele into motif-level representations, and outputs the results in VCF format.
+3. Next, ATaRVa phases reads into haplotypes. ATaRVa attempts to group reads using nearby informative SNVs. If SNP-based genotyping is unsuccessful, it uses HDBSCAN clustering based on allele length and edit distance from the reference (KDE clustering for amplicon mode). For prephased input, specify the tag with `--haplotag HP`; suitable HP/PS groups are used before SNP/length-based fallback methods.
+4. It derives consensus allele sequences for each haplotype using partial order alignment, optionally decomposes each TR allele with `--decompose`, and outputs the results in VCF format.
 
 The help message and available options can be accessed using
 
@@ -53,20 +32,29 @@ $ atarva genotype --help
 which gives the following output
 
 ```
-usage: atarva genotype [-h] -f <FILE> -b <FILE> [<FILE> ...] -r <FILE> [-o <FILE>] [--aln-format <STR>]
-                       [--use-softclip] [--contigs CONTIGS [CONTIGS ...]] [--karyotype <STR> [<STR> ...]]
-                       [--map-qual <INT>] [--min-reads <INT>] [--max-reads <INT>] [--flank <INT>] [--snp-dist <INT>]
-                       [--snp-count <INT>] [--snp-qual <INT>] [--phased-frac <FLOAT>] [--cluster-frac <FLOAT>]
-                       [--haplotag <STR>] [--meth-prob <FLOAT>] [--methviz] [--locus-wise] [--decompose]
-                       [--amplicon] [--strict] [--gvcf] [-t <INT>] [-log] [-v]
+usage: atarva genotype [-h] -f <FILE> -b <FILE> [<FILE> ...] -r <FILE>
+                       [-o <FILE>] [--aln-format <STR>]
+                       [--contigs CONTIGS [CONTIGS ...]]
+                       [--karyotype <STR> [<STR> ...]] [--map-qual <INT>]
+                       [--min-reads <INT>] [--max-reads <INT>] [--flank <INT>]
+                       [--use-softclip] [--snp-dist <INT>] [--snp-count <INT>]
+                       [--snp-qual <INT>] [--phased-frac <FLOAT>]
+                       [--cluster-frac <FLOAT>] [--haplotag <STR>]
+                       [--meth-prob <FLOAT>] [--methviz] [--decompose]
+                       [--amplicon] [-t <INT>] [-log] [--detailed] [--strict]
+                       [--gvcf] [-v]
+
+Tandem Repeat Genotyper
 
 Required arguments:
   -f <FILE>, --fasta <FILE>
                         input reference fasta file
   -b <FILE> [<FILE> ...], --bam <FILE> [<FILE> ...]
-                        sample alignment files [SAM | BAM | CRAM]
+                        coordinate-sorted, indexed alignment files [BAM |
+                        CRAM]; convert SAM first
   -r <FILE>, --regions <FILE>
-                        bgzipped + tabix-indexed regions file. Prepare: sort with bedtools → bgzip → tabix index
+                        bgzipped + tabix-indexed regions file. Prepare: sort
+                        with bedtools → bgzip → tabix index
 ```
 The details of required input files are given below:
 
@@ -80,7 +68,7 @@ The `-f` or `--fasta` option is used to specify the input FASTA file. The corres
 #### `-b or --bam`
 **Expects**: *FILE*<br>
 **Default**: *None*<br>
-The `-b` or `--bam` option is used to specify one or more input alignment files in the same format. ATaRVa accepts any of the three alignment formats: SAM, BAM, or CRAM. The alignment file should be sorted by coordinates. The format should be specified using the `--aln-format` option. The corresponding index file (`.bai` or `.csi`) should be located in the same directory. An alignment file can be sorted and indexed using the following commands:
+The `-b` or `--bam` option is used to specify one or more input alignment files in the same format. Use BAM or CRAM for regional fetching. Although the parser recognizes `--aln-format sam`, SAM regional genotyping currently fails; convert SAM to BAM first. The alignment file should be sorted by coordinates. The format should be specified using the `--aln-format` option. The corresponding index file (`.bai` or `.csi` for BAM, `.crai` for CRAM) should be located in the same directory. An alignment file can be sorted and indexed using the following commands:
 
 ```bash
 # to sort the alignment file
@@ -90,12 +78,12 @@ $ samtools sort -o sorted_output.bam input.bam
 $ samtools index -b sorted_output.bam
 ```
 
-An alignment file containing at least one of the following tags is preferred for faster processing: `MD` tag, `CS` tag, or a `CIGAR` string with `=/X` operations.
+For faster processing, provide an `MD` or `cs` tag, or extended CIGAR (`=/X`). All eligible mismatches in multi-base `X` runs are considered for SNP collection.
 
-- The CS tag is generated using the --cs option when aligning reads with the [minimap2](https://github.com/lh3/minimap2) aligner. (`--cs=short` is prefered over `--cs=long`)
+- The `cs` tag is generated using the --cs option when aligning reads with the [minimap2](https://github.com/lh3/minimap2) aligner. (`--cs=short` is preferred over `--cs=long`)
 - The MD tag can be generated using the --MD option in minimap2.
 
-If the alignment files were generated without any of these tags, you can generate the `MD` tag by running the following command to 
+If these annotations are absent, generate an MD tag and index the resulting BAM:
 
 ```bash
 # input: reference genome fasta file & alignment file
@@ -103,19 +91,20 @@ If the alignment files were generated without any of these tags, you can generat
 
 # for generating MD tag
 $ samtools calmd -b aln.bam ref.fa > aln_md.bam
+$ samtools index aln_md.bam
 ```
 ### Region file
 #### `-r or --regions`
 **Expects**: *FILE*<br>
 **Default**: *None*<br>
-The `-r` or `--regions` option is used to specify the input TR regions file. ATaRVa requires a sorted, bgzipped BED file of TR repeat regions, along with its corresponding tabix-indexed file. The BED file should contain the following columns:
+The `-r` or `--regions` option is used to specify the input TR regions file. ATaRVa requires a sorted, bgzipped BED file of TR repeat regions, along with its corresponding tabix-indexed file. The first four columns are required. The conventional five/six-column catalog layout is:
 
 1. Chromosome name where TR is located
-2. Start position of the TR
-3. End position of the TR
+2. Zero-based start position of the TR
+3. Exclusive end position of the TR
 4. Repeat motif
-5. Motif length
-6. Locus ID (optional)
+5. Motif length (conventional; the code calculates motif length from column 4)
+6. Locus ID (optional; keep column 5 when providing an ID)
 
 Below is an example of a repeat region BED file. **NOTE: The BED file should either have no header or a header that starts with `#` symbol. The .gz and .tbi files should be in same directory**
 
@@ -154,7 +143,7 @@ $ bgzip sorted_output.bed
 # input: bgzipped bed file
 # output: tabix indexed file (.tbi)
 
-# install samtools to use tabix
+# tabix is supplied by HTSlib
 $ tabix -p bed sorted_output.bed.gz
 ```
 
@@ -162,35 +151,51 @@ $ tabix -p bed sorted_output.bed.gz
 ```
 Optional arguments:
   -o <FILE>, --vcf <FILE>
-                        output VCF file [default: stdout]
-  --aln-format <STR>    alignment format [cram | bam | sam] [default: bam]
-  --use-softclip        use softclip information [default: False]
+                        output VCF filename; with multiple samples, create a
+                        directory (use the filename stem if a suffix is given)
+                        [default: {input_bam_stem}.vcf in the working
+                        directory]
+  --aln-format <STR>    alignment format [bam | cram] [default: bam]; convert
+                        SAM to indexed BAM first
   --contigs CONTIGS [CONTIGS ...]
                         contigs to genotype e.g. chr1 chr12 [default: all]
   --karyotype <STR> [<STR> ...]
-                        sample karyotypes e.g. XY XX
+                        sample karyotypes e.g. XY XX [default: all XX]; use XY
+                        for haploid samples; the number of karyotypes and
+                        order must match the --bam order
   --map-qual <INT>      minimum mapping quality [default: 5]
   --min-reads <INT>     minimum read coverage at a locus [default: 10]
-  --max-reads <INT>     maximum reads per locus [default: 100; 5000 for amplicon mode]
-  --flank <INT>         flank length (bp) to search for insertions [default: 10]
+  --max-reads <INT>     maximum reads per locus [default: 100; 5000 for
+                        amplicon mode]
+  --flank <INT>         flank length (bp) to search for insertions [default:
+                        10]
+  --use-softclip        use softclip information [default: False]
   --snp-dist <INT>      max SNP distance from repeat [default: 3000]
   --snp-count <INT>     number of SNPs for phasing [default: 3]
   --snp-qual <INT>      min base quality at SNP position [default: 20]
   --phased-frac <FLOAT>
-                        min fraction of total spanning reads that are phased [default: 0.6]
+                        min fraction of total spanning reads that are phased
+                        [default: 0.6]
   --cluster-frac <FLOAT>
-                        min fraction of total spanning reads that are phased to one cliuster[default: 0.2, amplicon mode: 0.1]
+                        minimum fraction of spanning reads supporting each
+                        cluster [default: 0.2]
   --haplotag <STR>      haplotag for phasing e.g. HP [default: None]
   --meth-prob <FLOAT>   min methylation probability [default: 0.5]
-  --methviz             write methylation-encoded sequence to VCF [default: False]
-  --locus-wise          read-wise genotyping for dense BED regions
+  --methviz             write methylation-encoded sequence to VCF [default:
+                        False]
   --decompose           write motif-decomposed sequence to VCF
-  --amplicon            genotype mode for target-amplified high depth sequencing of pathogenic regions. This mode first uses KDE modeling for genotyping [default: False]
-  --strict              strict mode: stick to the coordinates in the reference catalog. If flank is greater than 0 and there are indels in the flanking regions, the locus is flagged for format FV as 1. [Default: False]
-  --gvcf                gvcf mode: write gVCF output. Include all loci from the reference catalog in the VCF. [Default: False]
+  --amplicon            genotype mode for target-amplified high depth
+                        sequencing of pathogenic regions. This mode first uses
+                        KDE modeling for genotyping [default: False]
   -t <INT>, --threads <INT>
-                        number of threads [default: 1]
-  -log, --debug_mode    write debug messages to log file
+                        number of worker processes [default: 1]
+  -log, --debug-mode    write locus diagnostics to <output_stem>_debug.log
+  --detailed            write per-read allele, methylation, and strand
+                        information to <output_stem>_reads.tsv
+  --strict              retain catalog boundaries; set FV=1 when a flanking
+                        insertion would extend the allele [default: False]
+  --gvcf                gvcf mode: write gVCF output. Include all loci from
+                        the reference catalog in the VCF. [Default: False]
   -v, --version         show program's version number and exit
 ```
 
@@ -204,12 +209,12 @@ The details of each option are given below:
 ### `--aln-format`
 **Expects**: *STRING*<br>
 **Default**: *bam*<br>
-This option sets the format of the alignment file. The default format is BAM. Specify the input format as `sam` for SAM files, `cram` for CRAM files, or `bam` for BAM files.
+This option sets the format of the alignment file. The default format is BAM. Specify `cram` for CRAM or `bam` for BAM. Convert SAM to sorted, indexed BAM before genotyping.
 
 ### `--use-softclip`
 **Expects**: *BOOLEAN*<br>
 **Default**: *False*<br>
-This option enables the use of softclip information and supplementary alignments in the reads for genotyping. When set to `True`, ATaRVa will consider the softclipped portions and supplementary alignments of the reads during genotyping.
+Enables softclipped portions and supplementary alignments during genotyping. Amplicon mode also enables this processing automatically.
 
 ### `--contigs`
 **Expects**: *STRING*<br>
@@ -229,17 +234,17 @@ Minimum mapping quality for the reads to be considered. All reads with a mapping
 ### `--min-reads`
 **Expects**: *INTEGER*<br>
 **Default**: *10*<br>
-Minimum number of the supporting reads required to genotype a locus. If the number of reads is less than this value, the locus will be skipped.
+Minimum spanning read count required for genotyping. Encountered loci below this threshold receive missing genotype fields and `FILTER=LESS_READS`; loci with no reads are omitted unless `--gvcf` is enabled.
 
 ### `--max-reads`
 **Expects**: *INTEGER*<br>
 **Default**: *100*<br>
-Maximum number of supporting reads allowed for a locus to be genotyped. If the number of reads exceeds this limit, only this specified number of reads will be used for genotyping the locus.
+The default is 100 reads, or 5000 with `--amplicon`. This is the maximum number of supporting reads retained per locus. If the number of reads exceeds this limit, only this specified number of reads will be used for genotyping the locus.
 
 ### `--flank`
 **Expects**: *INTEGER*<br>
 **Default**: *10*<br>
-The number of base pairs in the flanking regions to be used for realignment.
+The number of bases beside the catalog interval to search for insertions that may belong to the repeat. The default is 10 in both standard and amplicon modes.
 
 ### `--snp-dist`
 **Expects**: *INTEGER*<br>
@@ -259,17 +264,17 @@ Minimum Q value of the SNPs to be used for phasing.
 ### `--phased-frac`
 **Expects**: *FLOAT*<br>
 **Default**: *0.6*<br>
-Minimum fraction of reads required in both clusters relative to the total supporting reads for the repeat locus after phasing.
+Minimum combined fraction of supporting reads assigned to the two phased clusters.
 
 ### `--cluster-frac`
 **Expects**: *FLOAT*<br>
 **Default**: *0.2*<br>
-Minimum fraction reads in a single cluster relative to the total supporting reads for the repeat locus after phasing. If the fraction of reads in a single cluster is below this value, the locus will be skipped.
+Minimum fraction of spanning reads supporting each cluster when validating SNP/HDBSCAN clustering. The parser default is 0.2 in both modes. KDE applies separate internal cutoffs, including a 0.15 cluster fraction; it does not use this option for every cutoff.
 
 ### `--haplotag`
 **Expects**: *STRING*<br>
 **Default**: *None*<br>
-Specify the haplotype tag to utilize phased information for genotyping. eg `HP`
+Specify the input haplotype tag, e.g. `--haplotag HP`. Haplotag phasing requires both haplotype groups, one observed PS value, and at most 15% untagged reads; otherwise ATaRVa uses its fallback methods. XY karyotypes treat X/Y loci as haploid and use a dedicated length-genotyping path.
 <div align=center>
   <img src="../lib/haplotag.png" alt="HP clustering" width="500"/>
   <p><i>Haplotag based clustering of reads</i></p>
@@ -278,15 +283,11 @@ Specify the haplotype tag to utilize phased information for genotyping. eg `HP`
 ### `--meth-prob`
 **Expects**: *FLOAT*<br>
 **Default**: *0.5*<br>
-Minimum probability value of methylation call to be considered for calculation, in the supporting reads of the repeat locus.
+Threshold for classifying methylated calls. The complementary threshold `1 - meth_prob` classifies unmethylated calls; calls between these thresholds are excluded from the per-read methylation fraction.
 
 ### `--methviz`
 **Default**: *False*<br>
 Calculates site-level methylation levels for CG bases(5mC) within the repeat region and writes them as a base64-encoded MV tag in the VCF SAMPLE column.
-
-### `--locus-wise`
-
-Genotyping mode for BED files with sparse regions across chromosomes or for BED files containing a small number of loci(<500). In this mode, loci are genotyped independently rather than using a read-wise approach.
 
 ### `--decompose`
 **Default**: *False*<br>
@@ -304,25 +305,42 @@ See [Output format](#output-format) for details.
 
 ### `--amplicon`
 **Default**: *False*<br>
-Genotyping mode for targeted sequencing data. In this mode, the default values for `max-reads` and `flank` values are 1000 and 20 respectively.
+Mode for amplified targeted data. It tries KDE before HDBSCAN if SNP-based phasing fails. The default `--max-reads` is 5000 and `--flank` remains 10. Softclip processing is enabled automatically.
 
 ### `--strict`
 **Default**: *False*<br>
-When set to `True`, ATaRVa will not considered any flanking indels for genotyping of the locus.
+Keeps the catalog boundaries instead of extending the allele to include matching flanking insertions. A proposed insertion extension sets `FV=1`; this is not a general flag for every possible flanking variant.
 
 ### `--gvcf`
 **Default**: *False*<br>
-When set to `True`, ATaRVa output a gVCF file with all repeat loci as in the input catalog, including those that are not genotyped.
+Includes every catalog locus on selected contigs. Uncovered loci have missing GT, `DP=0`, and `FILTER=FAIL`. An empty indexed BAM produces such records for all selected loci; without this flag its VCF is header-only.
 
 ### `-t or --threads`
 **Expects**: *INTEGER*<br>
 **Default**: *1*<br>
-Number of threads to use for the process.
+Number of worker processes. Overlapping loci are kept together, so some workers may have empty chunks.
 
-### `-log or --debug_mode`
+### `-log or --debug-mode`
 **Expects**: *BOOLEAN*<br>
 **Default**: *False*<br>
-When set to `True`, ATaRVa will write debug messages to a log file.
+Writes `<output_stem>_debug.log` with per-locus flank-insertion statistics and captured alignment-library warnings. Worker logs are merged and temporary fragments removed. A new run replaces the previous log. The log can be empty if no locus has enough read support. It is separate from console output; capture both console streams with `>run.log 2>&1`. The `Elapsed time` label reports wall-clock seconds.
+
+### `--detailed`
+**Default**: *False*<br>
+Writes `<output_stem>_reads.tsv`. This is the current per-read reporting flag;
+the former `--read-level` / `-rl` spellings are not accepted. Motif decomposition
+in this report is computed even without the VCF `--decompose` flag.
+
+| Column | Meaning |
+|--------|---------|
+| CHROM, START, END, MOTIF | Catalog locus, with zero-based start and exclusive end. |
+| READ_ID | Input read name. |
+| HAPLOTAG | Assigned label `H1`, `H2`, or `OL` (outlier/unclustered), rather than the raw HP tag. |
+| ALLELE, LENGTH | Per-read repeat sequence and its length in bases. |
+| DS | Per-read motif decomposition. |
+| MA | Mean raw CpG methylation probability, using `(ML + 1) / 256`, rounded to two decimal places; `.` when unavailable. This differs from VCF MA's classified methylation fraction. |
+| MV | Encoded raw CpG methylation scores for this read; `.` when unavailable. |
+| STRAND | `+` or `-` from the alignment orientation. |
 
 ### `-v or --version`
 Prints the version info of ATaRVa.
@@ -357,7 +375,7 @@ $ atarva genotype -f ref.fa --bam input.bam -r regions.bed.gz --amplicon
 ### Stringent parameter usage
 To run ATaRVa with stringent parameters, use the following command:
 ```bash
-$ atarva genotype -q 30 --snp-count 5 --snp-qual 25 --min-reads 20 -t 32 -fi ref.fa --bam input.bam -r regions.bed.gz
+$ atarva genotype --map-qual 30 --snp-count 5 --snp-qual 25 --min-reads 20 -t 32 -f ref.fa --bam input.bam -r regions.bed.gz
 # The above command with --snp-count 5 will use a maximum of five heterozygous SNPs to provide accurate genotypes, but only when phasing is based on SNPs and not on length.
 ```
 ### Genotyping TRs from specific chromosome/s
@@ -370,28 +388,50 @@ $ atarva genotype --contigs chr9 chr15 chr17 chrX -t 32 -f ref.fa --bam input.ba
 # input cram file
 $ atarva genotype --aln-format cram -f ref.fa --bam input.cram -r regions.bed.gz
 
-# input sam file
-$ atarva genotype --aln-format sam -f ref.fa --bam input.sam -r regions.bed.gz
+# convert SAM before regional fetching
+$ samtools sort -o input_sorted.bam input.sam
+$ samtools index input_sorted.bam
+$ atarva genotype -f ref.fa --bam input_sorted.bam -r regions.bed.gz
 ```
-### Usage in docker
-To run ATaRVa in docker container, use the following command:
+### Detailed report and debug log
+
 ```bash
-$ docker run -i -t --rm -v /path_of_necessary_files/:/folder_name atarva:latest genotype -f /folder_name/ref.fa --bam /folder_name/input.bam -r /folder_name/regions.bed.gz
-``` 
+atarva genotype -f ref.fa -b input.bam -r regions.bed.gz -o sample.vcf --detailed --debug-mode --decompose --methviz >run.log 2>&1
+```
+
+This writes `sample.vcf`, `sample_reads.tsv`, `sample_debug.log`, and the
+combined console log `run.log`.
+
+For container builds and data-mount examples, see the
+[Docker installation instructions](../README.md#docker-installation).
+When the reference and alignments are in different host directories, mount
+both and use their container paths in `-f`, `-b`, `-r`, and `-o`. The host
+directory mounted at `/data` receives outputs written under `/data`.
 
 In all the above examples, the output of ATaRVa is saved to input.vcf unless -o is specified.
 
 ## Output format
 
 ### `-o or --vcf`
-**Expects**: *STRING (to be used as filename)*<br>
+**Expects**: *STRING (filename for one input, directory for multiple inputs)*<br>
 **Default**: *Input Alignment Filename + .vcf*<br>
 Without `-o`, each input alignment produces a VCF named after the alignment's
 filename stem, such as `input.vcf` for `input.bam`. With multiple input
-alignments and an explicit output name, the sample stem is appended to that
-name for each output.
+alignments, `-o` selects a directory. A filename such as `results.vcf` uses its
+stem, `results/`; an existing directory keeps its name. Missing directories
+are created automatically. Input filename stems must be unique to prevent
+sample output collisions. Duplicate stems are rejected before writing outputs.
 
-ATaRVa writes one sample per VCF and declares VCF version 4.5. The
+```bash
+mkdir -p results
+atarva genotype -f ref.fa -b first.bam second.bam -r regions.bed.gz -o results/
+```
+
+This writes `results/first.vcf` and `results/second.vcf`, plus corresponding
+`_reads.tsv` and `_debug.log` files when requested. For one input, use an existing directory or a trailing
+slash to select a directory. Missing output directories are created automatically. Genotype VCFs are plain text; bgzip and index them before merge.
+
+ATaRVa writes one sample per VCF. The header version is supplied by the installed pysam/HTSlib build. The
 [VCF specification](https://github.com/samtools/hts-specs) describes the
 general format. ATaRVa-specific fields are described below.
 
@@ -404,7 +444,7 @@ general format. ATaRVa-specific fields are described below.
 | ID | Always `.`. A catalog locus ID is instead recorded in INFO `ID`. |
 | REF | Reference sequence fetched for the catalog interval. |
 | ALT | Full sequence of each called alternate (non-reference) allele. `.` indicates a reference or missing call. `<DEL>` indicates a deletion of the entire repeat locus for that allele. |
-| QUAL | Set to `0`, not a calculated genotype quality. |
+| QUAL | Set to `.` (missing); no calculated genotype quality. |
 | FILTER | `PASS` for a successful call; `LESS_READS` for insufficient read depth; or `FAIL` for an unencountered locus. |
 | INFO | Locus-level annotations. |
 | FORMAT | Colon-separated sample field names. |
@@ -447,7 +487,7 @@ appear without `--gvcf`.
 | DS | Motif-decomposed representation of each allele sequence called in the sample. This can include the reference allele if called. See [motif decomposition](#motif-decomposition-longest-pure-motif-lpm-and-longest-pure-segment-lps). |
 | MV | Encoded per-CpG methylation information for visualization, when `--methviz` is enabled and information is available. |
 | OL | Hyphen-separated read allele lengths outside the cluster's AR bounds, followed where available by lengths of unphased reads. Groups are comma-separated. |
-| FV | `1` when a flanking variant was detected, otherwise `0`. |
+| FV | `1` in strict mode when a matching flanking insertion would extend the allele; otherwise `0`. |
 | PS | Phase set from input read tags for a phased call. |
 
 
@@ -459,7 +499,7 @@ segments and intervening sequence. A repeat segment is represented as
 `(motif)copy_count`, where the count is of consecutive, perfect copies.
 The allele as a whole can contain interruptions or different repeat motifs:
 these are represented as separate segments, separated by hyphens, rather
-than counted within one uninterrupted run. For example, the the sequence ACACACTACAC would be
+than counted within one uninterrupted run. For example, the sequence ACACACTACAC would be
 decomposed as `(AC)3-T-(AC)2` with the interruption `T` between two
 blocks of the same motif. Its longest pure segment is `(AC)3`, so `LPM=AC`
 and `LPS=3`, not 5. LPS does not combine repeat copies across the

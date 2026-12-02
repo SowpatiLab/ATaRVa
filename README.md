@@ -6,11 +6,11 @@
   <img src="lib/ATaRVa_logo.png" alt="Logo of ATaRVa" width="200"/>
 </p>
 
-ATaRVa (pronounced uh-thur-va, IPA: /əθərvə/, Sanskrit: अथर्व) is a technology-agnostic tandem repeat genotyper, specially designed for long read data. The name expands to **A**nalysis of **Ta**ndem **R**epeat **Va**riation, and is derived from the the Sanskrit word _Atharva_ meaning knowledge. ATaRVa is a collaborative effort between the [Sowpati Lab](https://genomics.ccmb.res.in/sowpatilab/) at CSIR-CCMB, India and [Dashnow Lab](http://dashnowlab.org/) at CU Anschutz, USA.
+ATaRVa (pronounced uh-thur-va, IPA: /əθərvə/, Sanskrit: अथर्व) is a technology-agnostic tandem repeat genotyper, specially designed for long read data. The name expands to **A**nalysis of **Ta**ndem **R**epeat **Va**riation, and is derived from the Sanskrit word _Atharva_ meaning knowledge. ATaRVa is a collaborative effort between the [Sowpati Lab](https://genomics.ccmb.res.in/sowpatilab/) at CSIR-CCMB, India and [Dashnow Lab](http://dashnowlab.org/) at CU Anschutz, USA.
 
 
 ## Motivation
-Long-read sequencing propelled comprehensive analysis of tandem repeats (TRs) in genomes. Current long-read TR genotypers are either platform specific or computationally inefficient. ATaRVa outperforms existing tools while running an order of magnitude faster. ATaRVa also supports multi-threading, haplotyping, motif decomposition and methylation profiling, making it an invaluable tool for population scale TR analyses.
+Long-read sequencing propelled comprehensive analysis of tandem repeats (TRs) in genomes. Current long-read TR genotypers are either platform specific or computationally inefficient. ATaRVa is designed to reuse read information across loci and skip large gaps in sparse repeat catalogs. ATaRVa also supports multiple worker processes, haplotyping, motif decomposition and methylation profiling, making it an invaluable tool for population scale TR analyses.
 
 ## Documentation
 
@@ -34,32 +34,45 @@ It is recommended to install this inside a Python virtual environment.
 
 ```bash
 # Create a python env
-$ python -m venv atarva_env
+$ python3 -m venv atarva_env
 
 # Activate the env
 $ source atarva_env/bin/activate
-$ pip install build
+$ python -m pip install --upgrade pip
 
 # Download the git repo
 $ git clone https://github.com/SowpatiLab/ATaRVa.git
 
 # Install
 $ cd ATaRVa
-$ python -m build
-$ pip install .
+$ python -m pip install .
 
 # Deactivate the env
 $ deactivate
 ```
 Both of the methods add a console command `atarva`, which can be executed from any directory
 
-**NOTE: This tool has been tested and is recommended to be used with Python versions between 3.9 and 3.13 (inclusive).**
+Use Python **3.10–3.12**, matching the package's supported Python range.
 
 ### Docker installation
-ATaRVa can also be installed using the provided **Docker** image with the following steps:
+Build from the repository root, containing `Dockerfile`, `pyproject.toml`, and
+`ATARVA/`. The image installs this local checkout and its dependencies using
+Python 3.12. A host Python environment is not required.
+
 ```bash
-$ cd ATaRVa
-$ docker build --network host -t atarva
+docker info
+docker build -t atarva .
+docker run --rm atarva --help
+docker run --rm atarva genotype --help
+docker run --rm atarva merge --help
+```
+
+With a recent Buildx installation, you can check the build configuration
+before building:
+
+```bash
+docker buildx version
+docker buildx build --check .
 ```
 
 ## Usage

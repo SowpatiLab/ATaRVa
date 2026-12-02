@@ -1,44 +1,56 @@
-# Getting python from Docker Hub
-FROM python:3.9.18
+FROM python:3.12-slim-bookworm AS builder
 
-# Setting working directory
-WORKDIR /ATARVA
-
-# Copy the requirements file into the container
-COPY requirements.txt .
-
-# Install the dependencies
-RUN apt-get update && \
-        apt-get install -y --no-install-recommends \
-        gcc \
+# Parasail's source build (used on ARM64) needs GNU autotools as well as a compiler.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        autoconf \
+        automake \
         build-essential \
+        libbz2-dev \
+        libcurl4-openssl-dev \
+        liblzma-dev \
         libssl-dev \
-        git \
-        && \
-        pip install --no-cache-dir -r requirements.txt && \
-        rm -rf /var/lib/apt/lists/*
-        
-# Install ATaRVa
-RUN git clone https://github.com/SowpatiLab/ATaRVa.git /ATARVA
+        libtool \
+        m4 \
+        pkg-config \
+        zlib1g-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN python -m venv /opt/venv
+ENV PATH="/opt/venv/bin:${PATH}"
+
+WORKDIR /build
+COPY pyproject.toml README.md LICENSE ./
+COPY ATARVA/ ./ATARVA/
+RUN python -m pip install --no-cache-dir .
 
 
-# Install SSW
-RUN git clone https://github.com/mengyao/Complete-Striped-Smith-Waterman-Library.git /ATARVA/Complete-Striped-Smith-Waterman-Library
+FROM python:3.12-slim-bookworm AS runtime
 
-# Set up build directory
-WORKDIR /ATARVA/Complete-Striped-Smith-Waterman-Library/src
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libcurl4 libgomp1 libssw0 \
+    && rm -rf /var/lib/apt/lists/*
 
-# build ssw
-RUN gcc -Wall -O3 -pipe -fPIC -shared -rdynamic -o libssw.so ssw.c ssw.h
+COPY --from=builder /opt/venv /opt/venv
+ENV PATH="/opt/venv/bin:${PATH}" \
+    PYTHONUNBUFFERED=1
 
-# Add shared library to LD_LIBRART_PATH
-ENV LD_LIBRARY_PATH="/ATARVA/Complete-Striped-Smith-Waterman-Library/src:$LD_LIBRARY_PATH"
-RUN ldconfig
+# The repository's Linux SSW binary is x86-64. Use the native Debian library
+# on every architecture, at the location expected by ATARVA.ssw_lib.
+RUN set -eu; \
+    ssw_library="$(dpkg-query -L libssw0 | sed -n '/\/libssw\.so\.0$/p')"; \
+    test -n "$ssw_library"; \
+    package_dir="$(python -c 'import ATARVA; from pathlib import Path; print(Path(ATARVA.__file__).parent)')"; \
+    ln -sf "$ssw_library" "$package_dir/libssw.so"
 
-WORKDIR /ATARVA
+# Check the installed entry point and exercise the native alignment library.
+WORKDIR /data
+RUN python -m pip check \
+    && atarva --help \
+    && atarva genotype --help \
+    && atarva merge --help \
+    && python -c "import parasail; matrix = parasail.matrix_create('ACGT', 2, -2); assert parasail.nw_trace('ACGT' * 10, 'ACGT' * 10, 3, 1, matrix).score == 80" \
+    && python -c "from ATARVA.realignment import Inputs, stripSW; assert stripSW(Inputs('ACGT' * 10, 'ACGT' * 10), False)[0] == 80"
 
-# Add src path of SSW to pythonpath
-ENV PYTHONPATH="/ATARVA/Complete-Striped-Smith-Waterman-Library/src"
-
-# Define the default command to run your application
-ENTRYPOINT ["python", "core.py"]
+ENTRYPOINT ["atarva"]
+CMD ["--help"]

@@ -14,7 +14,7 @@ from ATARVA.merge    import merge_parser
 from ATARVA.version  import __version__
 
 contact = """\nFor queries or suggestions, please contact:
-Akshay Kumar Avvaru - avvaruakshay at gmail dot com
+Akshay Kumar Avvaru - akshaykumar dot avvaru at cuanschutz dot edu
 Harriet Dashnow - harriet dot dashnow at cuanschutz dot edu"""
 
 
@@ -25,7 +25,7 @@ def main():
 
     parser._action_groups.pop()
 
-    print(f"ATaRVa - Analysis of Tandem Repeat Variants\nSowpati Lab & Dashnow Lab\n", file=sys.stderr)
+    print("ATaRVa - Analysis of Tandem Repeat Variation\nSowpati Lab & Dashnow Lab\n", file=sys.stderr)
 
     parser.add_argument('-h', '--help', action='store_true', help="Print help")
     parser.add_argument('-v', '--version', action='version', version=f'ATaRVa version {__version__}', help="Print version")

@@ -6,13 +6,13 @@ splitting work into chunks with ~equal numbers of loci.
 Strategy
   * inputs: bgzipped + tabix-indexed single-sample VCFs from the SAME locus catalog
   * catalog: catalog file
-  * a reference fasta file is required with the catalog is provided 
-  * a reference VCF is scanned once to place chunk boundaries every K loci;
-    chunks may span contigs (list of (contig, lo, hi) segments, lo <= POS < hi)
+  * an indexed reference FASTA is required with the catalog
+  * the catalog is scanned to place chunk boundaries;
+    chunks may span contigs, with inclusive zero-based catalog-start bounds
   * each worker opens all inputs once, k-way merges its segments with a heap,
     and writes a BGZF-compressed part file
   * parts are concatenated byte-wise (valid BGZF) in chunk order and tabix-indexed
-  * locus key = (POS, END, REF, TRID/ID); ALT alleles unioned by sequence, GT remapped
+  * locus key = (START, END, MOTIF, REF); ALT alleles unioned by sequence, GT remapped
   * missing loci -> ./.
 
 Requirements: pysam.   For thousands of inputs:  ulimit -n 65536
@@ -57,22 +57,23 @@ def merge_parser(subparsers):
     parser._action_groups.pop()
 
     required = parser.add_argument_group('Required arguments')
-    required.add_argument('-i', '--vcfs', nargs='+', required=True, metavar="<FILE>", help="ATaRVa output VCF files to be merged.")
+    required.add_argument('-i', '--vcfs', nargs='+', required=True, metavar="<FILE>", help="bgzipped, tabix-indexed single-sample ATaRVa VCF files to merge")
     required.add_argument('-r', '--regions',         required=True, metavar='<FILE>', help="bgzipped + tabix-indexed regions file. Prepare: sort with bedtools"
                                                                                            "→ bgzip → tabix index. Include with reference fasta file.")
-    required.add_argument('-f', '--fasta',           required=True, metavar='<FILE>', help="input reference fasta file. requed if --regions is provided. "
+    required.add_argument('-f', '--fasta',           required=True, metavar='<FILE>', help="input reference fasta file. Required with the regions catalog. "
                                                                                            "Prepare: samtools faidx.")
-    required.add_argument('-o', '--out',  type=str,  required=True, metavar='<FILE>', help="name of the output file, output is in vcf format.")
+    required.add_argument('-o', '--out',  type=str,  required=True, metavar='<FILE>', help="output bgzipped VCF path; .gz is appended if absent and a tabix index is created")
 
     optional = parser.add_argument_group('Optional arguments')
-    optional.add_argument('--contigs',       nargs='+', help="Contigs to get merged [chr1 chr12 chr22 ..]. If not mentioned every contigs in the region file will be merged.")
+    optional.add_argument('--contigs',       nargs='+', help="contigs to merge, e.g. chr1 chr12 [default: contigs present in input VCF indexes]")
     optional.add_argument('--format-keys',   nargs='+', metavar='<STR>', default=','.join(DEFAULT_KEYS), help=f"FORMAT keys to keep in output. GT is by default part of the"
-                                                                                                               " output. (default: {','.join(DEFAULT_KEYS)})")
+                                                                                                              f" output. (default: {','.join(DEFAULT_KEYS)}).")
+
     optional.add_argument('--length-based',  action='store_true', help="Merge genotypes based on their lengths instead of their sequence. "
                                                                        "Please note that this option leads to loss of sequence information of "
-                                                                       "individual alleles as a consensus is generated for alleles of the same sequence. (default: False)")
-    optional.add_argument('--gvcf',          action='store_true', help="If set, the output will be a gVCF file. (default: False)")
-    optional.add_argument('-t', '--threads', type=int,  metavar='<INT>', default=1,    help="number of threads. [default: 1]")
+                                                                       "individual alleles as a consensus is generated for alleles of the same length. (default: False)")
+    optional.add_argument('--gvcf',          action='store_true', help="include catalog loci absent from all inputs on the selected contigs [default: False]")
+    optional.add_argument('-t', '--threads', type=int,  metavar='<INT>', default=1,    help="number of worker processes [default: 1]")
 
     if (len(sys.argv) == 2) and (sys.argv[1] == 'merge'):
         parser.print_help()
@@ -104,7 +105,7 @@ def sample_name(header_lines):
 
 
 def vcf_iter(tbx, contig, lo, hi):
-    """Yield (key, fields) for records with lo <= POS < hi (hi=None -> open end)."""
+    """Yield (key, fields) for VCF records whose zero-based START is in [lo, hi]."""
     try:
         it = tbx.fetch(contig, lo, hi + 1)        # end is exclusive in pysam tbx.fetch
     except ValueError:  # contig absent in this file
@@ -127,7 +128,7 @@ def vcf_iter(tbx, contig, lo, hi):
 
 
 def catalog_iter(tbx, contig, lo, hi, fasta):
-    """Yield (key, fields) for records with lo <= POS < hi (hi=None -> open end)."""
+    """Yield (key, fields) for catalog records whose zero-based start is in [lo, hi]."""
     try:
         it = tbx.fetch(contig, lo, hi + 1)      # end is exclusive in pysam tbx.fetch
     except ValueError:  # contig absent in this file
@@ -166,7 +167,7 @@ def count_alleles(gt, alleles, counter, length_based):
             an_value += 1
             allele = alleles[int(a)]
             if length_based:
-                counter[len(allele)].update([allele])
+                counter[allele_len(allele)].update([allele])
             else:
                 counter.update([allele])
     return an_value
@@ -271,7 +272,7 @@ def tamatr(args):
                     gt_values  = {}
                     an_value   = 0
                     if length_based:
-                        alens = sorted(set([len(a) for a in alts]))
+                        alens = sorted(set(allele_len(a) for a in alts))
                         ref_len = len(first[3])
                         if ref_len in alens: alens.remove(ref_len)
                         gt_values = {a: j + 1 for j, a in enumerate(alens)}  # remap GT to the shortest ALT alleles
@@ -284,8 +285,8 @@ def tamatr(args):
                     cols = [missing_str] * n
                     for i, f in group:
                         format    = f[8]
-                        sel_fmtkeys  = fmt_cache.get(format)
-                        if sel_fmtkeys is None:
+                        sel_keys = fmt_cache.get(format)
+                        if sel_keys is None:
                             fmt_keys = format.split(":")
                             sel_keys = [fmt_keys.index(k) if k in fmt_keys else -1 for k in keys]
                             fmt_cache[format] = sel_keys
@@ -293,7 +294,7 @@ def tamatr(args):
                         loc_alts = f[4].split(",") if f[4] != "." else []
                         amap = {}
                         if length_based:
-                            amap = {j + 1: gt_values[len(a)] for j, a in enumerate(loc_alts)}
+                            amap = {j + 1: gt_values[allele_len(a)] for j, a in enumerate(loc_alts)}
                         else: amap = {j + 1: gt_values[a] for j, a in enumerate(loc_alts)}
                         row = []
                         for k, s in zip(keys, sel_keys):
@@ -307,13 +308,13 @@ def tamatr(args):
                         new_alts = [None] * (len(gt_values) - 1)
                         for alen in gt_values:
                             if alen == len(ref_allele): continue
-                            consensus_seq = consensus(list(alt_counts[alen].elements()))
+                            consensus_seq = '<DEL>' if alen == 0 else consensus(list(alt_counts[alen].elements()))
                             new_alts[gt_values[alen] - 1] = consensus_seq
                         alts = new_alts
                         if "AC" in first[7]:
                             ac_idx = first[7].index("AC=")
                             sc_idx = first[7].index(";", ac_idx) if ";" in first[7][ac_idx:] else len(first[7])
-                            ac_value = ",".join([str(len(list(alt_counts[len(a)].elements()))) for a in alts])
+                            ac_value = ",".join(str(sum(alt_counts[allele_len(a)].values())) for a in alts)
                             first[7] = first[7][:ac_idx] + f'AC={ac_value}' + first[7][sc_idx:]
                     elif not length_based:
                         if "AC" in first[7]:
@@ -334,7 +335,7 @@ def tamatr(args):
                 elif len(group) == 0:
                     if gvcf:
                         ref_seq = key[3]
-                        info = f'AC=0;AN=0;MOTIF={key[2]};START={key[0]};END={key[1]};ID=.;REFCN={(key[1]-key[0])//len(ref_seq)}'
+                        info = f'AC=0;AN=0;MOTIF={key[2]};START={key[0]};END={key[1]};ID=.;REFCN={(key[1]-key[0])//len(key[2])}'
                         filter = "FAIL"
                         buf.append( "\t".join([locus[0], str(int(locus[1])+1), '.', ref_seq, '.', '.', filter, info, ":".join(keys), "\t".join(cols)]))
 
@@ -362,73 +363,55 @@ def splitfile_threads(regions, contigs, threads):
     :return:           list of region chunk tuples, one per thread
     """
 
-    with PysamWarningCapture(os.devnull):
-        tbx = pysam.TabixFile(regions)
-    total_loci = 0
-    for contig in contigs:
-        for _ in tbx.fetch(contig):
-            total_loci += 1
+    if threads < 1:
+        raise ValueError('threads must be at least 1')
 
-    split_size  = total_loci // threads
-    if split_size == 0:
-        split_size = total_loci
-    fetcher     = []
-    line_count  = 0
-    cur_chunk   = []
-    chrom       = None
-    start_coord = None
-    max_end     = 0
+    with PysamWarningCapture(os.devnull), pysam.TabixFile(regions) as tbx:
+        total_loci = sum(1 for contig in contigs for _ in tbx.fetch(contig))
+        split_size = max(1, (total_loci + threads - 1) // threads)
+        fetcher, cur_chunk = [], []
+        line_count = 0
 
-    for contig in contigs:
-        first_in_contig = True
-        itr = tbx.fetch(contig)
+        for contig in contigs:
+            start_coord = None
+            last_start = max_end = None
+            for row in tbx.fetch(contig):
+                fields = row.split('\t')
+                start, end = int(fields[1]), int(fields[2])
+                # Keep overlapping intervals together; inspect each boundary row once.
+                if (start_coord is not None and len(fetcher) < threads - 1
+                        and line_count >= split_size and start > max_end):
+                    cur_chunk.append([contig, start_coord, (last_start, max_end)])
+                    fetcher.append(tuple(cur_chunk))
+                    cur_chunk = []
+                    line_count = 0
+                    start_coord = None
+                if start_coord is None:
+                    start_coord = (start, end)
+                    max_end = end
+                last_start = start
+                max_end = max(max_end, end)
+                line_count += 1
 
-        for row in itr:
-            fields = row.split('\t')
-            line_count += 1
+            if start_coord is not None:
+                cur_chunk.append([contig, start_coord, (last_start, max_end)])
+                if len(fetcher) < threads - 1 and line_count >= split_size:
+                    fetcher.append(tuple(cur_chunk))
+                    cur_chunk = []
+                    line_count = 0
 
-            if first_in_contig:
-                chrom       = fields[0]
-                start_coord = (int(fields[1]), int(fields[2]))
-                max_end     = int(fields[2])
-                first_in_contig = False
-            if int(fields[2]) > max_end:
-                max_end = int(fields[2])
-
-            if len(fetcher) < threads - 1 and line_count >= split_size:
-                while True:
-                    try: row = next(itr)
-                    except StopIteration:
-                        end_coord = (int(fields[1]), int(fields[2]))
-                        cur_chunk.append([chrom, start_coord, end_coord])
-                        fetcher.append(tuple(cur_chunk))
-                        cur_chunk       = []
-                        start_coord     = None
-                        line_count      = 0
-                        first_in_contig = True
-                        break
-                    _fields = row.split('\t')
-
-                    if int(_fields[1]) > max_end:
-                        end_coord = (int(fields[1]), int(fields[2]))
-                        cur_chunk.append([chrom, start_coord, end_coord])
-                        fetcher.append(tuple(cur_chunk))
-                        cur_chunk       = []
-                        start_coord     = (int(_fields[1]), int(_fields[2]))
-                        line_count      = 1
-                        first_in_contig = False
-                        break
-                    else:
-                        max_end = max(max_end, int(_fields[2]))
-                        fields = _fields
-
-        if not first_in_contig:
-            end_coord = (int(fields[1]), int(fields[2]))
-            cur_chunk.append([chrom, start_coord, end_coord])
-
-    fetcher.append(tuple(cur_chunk)) # pad with empty chunks if needed
-    tbx.close()
+        if cur_chunk:
+            fetcher.append(tuple(cur_chunk))
+        fetcher.extend([()] * (threads - len(fetcher)))
     return fetcher, total_loci
+
+
+def parse_list_option(values):
+    """Accept space-separated values, comma-separated values, or both."""
+    if isinstance(values, str):
+        values = [values]
+    return list(dict.fromkeys(item.strip() for value in (values or [])
+                              for item in value.split(',') if item.strip()))
 
 
 def run_merge(args):
@@ -436,10 +419,7 @@ def run_merge(args):
     paths = list(args.vcfs or [])
     if not paths: sys.exit("Input VCFs are not provided!")
 
-    keys = args.format_keys.split(",")
-    if keys[0] != "GT":
-        keys = ['GT'] + keys
-        sys.exit("--format-keys must start with GT")
+    keys = ["GT"] + [key for key in parse_list_option(args.format_keys) if key != "GT"]
 
     catalog = args.regions
     fasta   = args.fasta
@@ -456,7 +436,7 @@ def run_merge(args):
                 seen.add(c)
                 contigs.append(c)
     if args.contigs:
-        contigs = args.contigs.split(",")
+        contigs = parse_list_option(args.contigs)
     if len(set(samples)) != len(samples):
         sys.exit("Error: Duplicate sample names among inputs")
 
@@ -469,7 +449,8 @@ def run_merge(args):
 
     fetcher, total_loci = splitfile_threads(catalog, contigs, args.threads)
 
-    print(f"Reference loci: {total_loci}; threads: {args.threads} (~{-(-total_loci // len(fetcher))} loci each)", file=sys.stderr)
+    print(f"Reference loci: {total_loci}; workers: {min(args.threads, len(fetcher))}; "
+          f"chunks: {len(fetcher)} (~{-(-total_loci // len(fetcher))} loci per chunk)", file=sys.stderr)
 
     tmpdir = tempfile.mkdtemp(prefix="trmerge_", dir=os.path.dirname(os.path.abspath(args.out)))
     try:

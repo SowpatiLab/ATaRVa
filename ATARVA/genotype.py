@@ -40,7 +40,7 @@ def genotype_parser(subparsers):
     req = parser.add_argument_group('Required arguments')
     req.add_argument('-f', '--fasta',   required=True, metavar='<FILE>', help='input reference fasta file')
     req.add_argument('-b', '--bam',     required=True, metavar='<FILE>', nargs='+',
-                     help='sample alignment files [SAM | BAM | CRAM]')
+                     help='coordinate-sorted, indexed alignment files [BAM | CRAM]; convert SAM first')
     req.add_argument('-r', '--regions', required=True, metavar='<FILE>',
                      help='bgzipped + tabix-indexed regions file. '
                           'Prepare: sort with bedtools → bgzip → tabix index')
@@ -48,10 +48,10 @@ def genotype_parser(subparsers):
     opt = parser.add_argument_group('Optional arguments')
 
     # Input / Output
-    opt.add_argument('-o', '--vcf',      metavar='<FILE>', default='',    help='output VCF file [default: {input_bam_stem}.vcf]')
-    opt.add_argument('--aln-format',     metavar='<STR>',  default='bam', help='alignment format [cram | bam | sam] [default: bam]')
-    opt.add_argument('--contigs',        nargs='+',          help='contigs to genotype e.g. chr1 chr12 [default: all]')
-    opt.add_argument('--karyotype',      metavar='<STR>',  nargs='+', help='sample karyotypes e.g. XY XX')
+    opt.add_argument('-o', '--vcf',      metavar='<FILE>', default='',    help='output VCF filename; with multiple samples, create a directory (use the filename stem if a suffix is given) [default: {input_bam_stem}.vcf in the working directory]')
+    opt.add_argument('--aln-format',     metavar='<STR>',  default='bam', help='alignment format [bam | cram] [default: bam]; convert SAM to indexed BAM first')
+    opt.add_argument('--contigs',        nargs='+',        help='contigs to genotype e.g. chr1 chr12 [default: all]')
+    opt.add_argument('--karyotype',      metavar='<STR>',  nargs='+', help='sample karyotypes e.g. XY XX [default: all XX]; use XY for haploid samples; the number of karyotypes and order must match the --bam order')
 
     # Read filtering
     opt.add_argument('--map-qual',       metavar='<INT>',   type=int,   default=5,    help='minimum mapping quality [default: 5]')
@@ -65,8 +65,7 @@ def genotype_parser(subparsers):
     opt.add_argument('--snp-count',      metavar='<INT>',   type=int,   default=3,    help='number of SNPs for phasing [default: 3]')
     opt.add_argument('--snp-qual',       metavar='<INT>',   type=int,   default=20,   help='min base quality at SNP position [default: 20]')
     opt.add_argument('--phased-frac',    metavar='<FLOAT>', type=float, default=0.6,  help='min fraction  of total spanning reads that are phased [default: 0.6]')
-    opt.add_argument('--cluster-frac',   metavar='<FLOAT>', type=float, default=0.2,  help='min fraction  of total spanning reads that are phased to one cliuster'
-                                                                                           '[default: 0.2, amplicon mode: 0.1]')
+    opt.add_argument('--cluster-frac',   metavar='<FLOAT>', type=float, default=0.2,  help='minimum fraction of spanning reads supporting each cluster [default: 0.2]')
     opt.add_argument('--haplotag',       metavar='<STR>',               default=None, help='haplotag for phasing e.g. HP [default: None]')
 
     # Methylation
@@ -79,11 +78,10 @@ def genotype_parser(subparsers):
                                                                    " first uses KDE modeling for genotyping [default: False]")
     
     # Misc
-    opt.add_argument('-t',   '--threads',      metavar='<INT>',     type=int, default=1, help='number of threads [default: 1]')
-    opt.add_argument('-log', '--debug-mode',   action='store_true', default=False, help='write debug messages to log file')
-    opt.add_argument('--detailed',       action='store_true', default=False, help='write read level information for each locus to separate file')
-    opt.add_argument('--strict',         action='store_true', help="strict mode: stick to the coordinates in the reference catalog. If flank is greater than 0"
-                                                                   " and there are indels in the flanking regions, the locus is flagged for format FV as 1. [Default: False]")
+    opt.add_argument('-t',   '--threads',      metavar='<INT>',     type=int, default=1, help='number of worker processes [default: 1]')
+    opt.add_argument('-log', '--debug-mode',   action='store_true', default=False, help='write locus diagnostics to <output_stem>_debug.log')
+    opt.add_argument('--detailed',       action='store_true', default=False, help='write per-read allele, methylation, and strand information to <output_stem>_reads.tsv')
+    opt.add_argument('--strict',         action='store_true', help='retain catalog boundaries; set FV=1 when a flanking insertion would extend the allele [default: False]')
     opt.add_argument('--gvcf',           action='store_true', help="gvcf mode: write gVCF output. Include all loci from the reference catalog in the VCF. [Default: False]")
 
     # Version
@@ -193,6 +191,17 @@ def sample_stem(bam_path: str) -> str:
     return Path(bam_path).stem
 
 
+def resolve_output_directory(vcf_arg):
+    """Create an output directory, using a supplied filename's stem as its name."""
+    argument = str(vcf_arg or '.')
+    path = Path(argument)
+    if not path.is_dir() and (path.is_file() or (path.suffix and not argument.endswith('/'))):
+        path = path.with_name(path.stem)
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+
 def concat_thread_outputs(base_path, n_threads, debug=False, detailed=False):
     """
     Concatenate per-thread VCF (and optionally log) outputs into a single file.
@@ -206,7 +215,7 @@ def concat_thread_outputs(base_path, n_threads, debug=False, detailed=False):
     hidden   = parent / f'.{stem}'              # hidden prefix for thread files
 
     # --- VCF concatenation ---
-    print('\nConcatenating thread outputs...', file=sys.stderr)
+    print('\nConcatenating worker outputs...', file=sys.stderr)
     with open(f'{base_path}.vcf', 'a') as out_vcf:
         for tidx in range(1, n_threads):
             thread_vcf = f'{hidden}_thread_{tidx}.vcf'
@@ -244,11 +253,6 @@ def genotype_run(args) -> None:
     """
     start_time = ti.default_timer()
 
-    # --- print args ---
-    for arg in vars(args):
-        if arg not in ('func', 'help', 'command'):
-            print(arg, getattr(args, arg), file=sys.stderr)
-
     # --- file validation ---
     fasta_check(args.fasta)
     tabix_check(args.regions)
@@ -258,10 +262,24 @@ def genotype_run(args) -> None:
     for bam in args.bam:
         bam_check(bam, args.aln_format, args.fasta)
 
+    sample_names = [sample_stem(bam) for bam in args.bam]
+    seen_samples = set()
+    for name in sample_names:
+        if name in seen_samples:
+            sys.exit(f'Error: duplicate sample name {name!r}; rename input alignments to have distinct filename stems.')
+        seen_samples.add(name)
+
     # --- VCF output setup ---
     set_info_mp_cutoff(args.meth_prob)
 
-    base_output = resolve_output_path(args.vcf)
+    output_dir = None
+    if len(args.bam) > 1 or args.vcf.endswith('/') or (args.vcf and Path(args.vcf).is_dir()):
+        try:
+            output_dir = resolve_output_directory(args.vcf)
+        except OSError as error:
+            print(f'Error: cannot create output directory: {error}', file=sys.stderr)
+            sys.exit(1)
+    base_output = resolve_output_path(args.vcf) if output_dir is None else str(output_dir)
 
     # --- tabix region processing ---
     tbx = pysam.Tabixfile(args.regions)
@@ -291,8 +309,19 @@ def genotype_run(args) -> None:
         else:
             args.max_reads = DEFAULT_MAX_READS
     if args.flank     is None: args.flank     = DEFAULT_FLANK
-    if args.detailed  is None: args.detailed  = False
-    multi_bam_single_out = len(args.bam) > 1 and args.vcf
+
+    # Log effective defaults, using user-facing format and karyotype names.
+    for arg, value in vars(args).items():
+        if arg in ('func', 'help', 'command'):
+            continue
+        if arg == 'aln_format':
+            value = next((name for name, mode in FORMAT_MAP.items() if mode == value), value)
+        elif arg == 'karyotype':
+            value = ['XY' if haploid else 'XX' for haploid in value]
+        print(arg, value, file=sys.stderr)
+
+    if output_dir is not None:
+        print(f'Output directory: {output_dir}', file=sys.stderr)
 
     # --- per-sample processing ---
     for sample_idx, bam_file in enumerate(args.bam):
@@ -305,12 +334,10 @@ def genotype_run(args) -> None:
         tbx.close()
 
         # resolve per-sample output path
-        if not args.vcf:
-            out_file = sample_name
-        elif multi_bam_single_out or args.vcf.endswith('/'):
-            out_file = f'{base_output}/{sample_name}'
+        if output_dir is not None:
+            out_file = str(output_dir / sample_name)
         else:
-            out_file = base_output
+            out_file = base_output or sample_name
 
         # --- multithreaded ---
         if args.threads > 1:
@@ -330,7 +357,7 @@ def genotype_run(args) -> None:
                     nonlocal all_success
                     all_success = False
                     errors.append(str(e))
-                    print(f'Thread failed: {e}', file=sys.stderr)
+                    print(f'Worker failed: {e}', file=sys.stderr)
 
                 with ProcessPoolExecutor(max_workers=args.threads, initializer=init_shared_progress,
                                          initargs=(progress,)) as ex:
@@ -351,11 +378,11 @@ def genotype_run(args) -> None:
                                 f.result()                       # raises if the worker failed
                             except BrokenProcessPool:
                                 all_success = False
-                                errors.append(f'Thread {i}: worker was killed (likely out of memory)')
+                                errors.append(f'Worker {i}: process exited unexpectedly')
                                 break
                             except BaseException as e:           # includes MemoryError and KeyboardInterrupt
                                 all_success = False
-                                errors.append(f'Thread {i}: {e!r}')
+                                errors.append(f'Worker {i}: {e!r}')
                                 on_error(e)
                                 break
                     show_progress()
@@ -374,7 +401,7 @@ def genotype_run(args) -> None:
             if all_success:
                 concat_thread_outputs(out_file, args.threads, debug=args.debug_mode, detailed=args.detailed)
             else:
-                print(f'Skipping concat — {len(errors)} thread(s) failed:',
+                print(f'Skipping concat — {len(errors)} worker error(s):',
                     file=sys.stderr)
                 for err in errors:
                     print(f'  ✗ {err}', file=sys.stderr)
@@ -385,4 +412,4 @@ def genotype_run(args) -> None:
             worker_init(bam_file, fetcher[0], args, out_file, sample_idx, 0)
 
     elapsed = ti.default_timer() - start_time
-    sys.stderr.write(f'\nCPU time: {elapsed:.2f} seconds\n')
+    sys.stderr.write(f'\nElapsed time: {elapsed:.2f} seconds\n')

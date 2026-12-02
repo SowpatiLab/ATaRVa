@@ -38,11 +38,11 @@ dependencies = [
 ]
 classifiers = [
     'Development Status :: 4 - Beta',
-    'Programming Language :: Python :: 3.9',
+    'Programming Language :: Python :: 3.10',
     'Intended Audience :: Science/Research',
     'Topic :: Scientific/Engineering :: Bio-Informatics',
 ]
-requires-python = ">=3.9.5,<=3.13.9"
+requires-python = ">=3.10,<3.13"
 
 [project.urls]
 Repository = "https://github.com/sowpatilab/ATaRVa.git"

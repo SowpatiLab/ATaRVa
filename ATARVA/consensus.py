@@ -115,12 +115,11 @@ def consensus_seq_poa(seqs, amplicon, poa_aligner):
 
     cons_algrm = 'MF' if len(seqs) < 7 else 'HB'
     seq_lens = [len(s) for s in seqs]
-    median_seq = stats.median_high(seqs)             # was: len(median_high(seqs))
-    median_len = len(median_seq)
+    median_len = stats.median_high(seq_lens)
     max_len    = max(seq_lens)
 
     if max_len > MAX_POA_LEN:                          # cap length
-        # cheap path: column-wise majority over reads of the modal-ish length
+        # cheap path: column-wise majority over reads of the median length
         fseqs = [s for s, l in zip(seqs, seq_lens) if l == median_len]
         return ''.join(Counter(bases).most_common(1)[0][0] for bases in zip(*fseqs))
 
