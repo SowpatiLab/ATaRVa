@@ -5,6 +5,24 @@ from itertools import accumulate
 from ATARVA.structures import SNP
 
 
+def make_checker(ranges):
+    """Build a function that tells whether a position falls in any (start, end) range."""
+    merged = []
+    for s, e in sorted(set(ranges)):
+        if merged and s <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], e))
+        else:
+            merged.append((s, e))
+    starts = [s for s, _ in merged]
+    ends = [e for _, e in merged]
+
+    def in_ranges(pos):
+        i = bisect_right(starts, pos) - 1
+        return i >= 0 and pos <= ends[i]
+
+    return in_ranges
+
+
 def update_snps(cooper_snp_data, cooper_sorted_snps, cooper_loci_keys, cooper_loci_info, cooper_read_data, cooper_prev_reads,
                 snp_qual_cutoff, is_haploid, read, pos, qpos, insertion_point, from_md=True):
     """
@@ -32,10 +50,13 @@ def update_snps(cooper_snp_data, cooper_sorted_snps, cooper_loci_keys, cooper_lo
 
     if rpos in cooper_read_data[read.index].no_snps:
         return
-    for locus in cooper_loci_keys:
-        if cooper_loci_info[locus].start <= rpos <= cooper_loci_info[locus].end:
-            return
-        if cooper_loci_info[locus].start > rpos: break
+    # skip SNPs inside any catalogue locus the read overlaps (read.loci), not just the loci open in this
+    # worker: otherwise the result depends on chunk boundaries and on parsing order
+    in_loci = read.loci_checker
+    if in_loci is None:
+        in_loci = read.loci_checker = make_checker(read.loci)
+    if in_loci(rpos):
+        return
 
     sub_qval = read.query_qualities[qpos]
 

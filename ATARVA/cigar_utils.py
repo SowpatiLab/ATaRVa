@@ -1,8 +1,7 @@
-import bisect
 import numpy as np
 
 from ATARVA.operation_utils import match_jump, deletion_jump, N_jump, insertion_jump, B_jump
-from ATARVA.md_utils import parse_mdtag
+from ATARVA.md_utils import parse_mdtag, make_checker
 from ATARVA.structures import SNP
 
 def subex(ref, query):
@@ -24,24 +23,6 @@ def subex(ref, query):
         substitution_indices = np.where(array1 != array2)[0]
 
     return substitution_indices
-
-
-def make_checker(ranges):
-    """Build a function that tells whether a position falls in any (start, end) range."""
-    merged = []
-    for s, e in sorted(set(ranges)):
-        if merged and s <= merged[-1][1]:
-            merged[-1] = (merged[-1][0], max(merged[-1][1], e))
-        else:
-            merged.append((s, e))
-    starts = [s for s, _ in merged]
-    ends = [e for _, e in merged]
-
-    def in_ranges(pos):
-        i = bisect.bisect_right(starts, pos) - 1
-        return i >= 0 and pos <= ends[i]
-
-    return in_ranges
 
 
 def parse_cigar(cooper, read):
