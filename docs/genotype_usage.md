@@ -261,6 +261,15 @@ Maximum number of SNPs to be used for read clustering and phasing.
 **Default**: *20*<br>
 Minimum Q value of the SNPs to be used for phasing.
 
+SNP evidence near insertions and deletions is excluded consistently across
+CIGAR, MD, and `cs` parsing, for both alternate and reference support. The
+indel exclusion range is currently fixed at 3 reference bases and is not a
+command-line option. For an insertion at position `p`, positions `p-3` through
+`p+3` are excluded; for a deletion of length `L`, positions `p-3` through
+`p+L+3` are excluded (inclusive, clipped at reference position zero). The
+complete mask is built before SNP collection, so it applies on both sides
+of each indel. Repeat-locus exclusions and base-quality filtering also apply.
+
 ### `--phased-frac`
 **Expects**: *FLOAT*<br>
 **Default**: *0.6*<br>
