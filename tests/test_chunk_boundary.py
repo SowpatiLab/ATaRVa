@@ -89,9 +89,11 @@ def build(tmp_path):
 
 def genotype(tmp_path, fa, bed, bam, threads):
     out = tmp_path / f"t{threads}.vcf"
+    # Leave room for every candidate so the reported count can detect a leaked SNP.
+    snp_count = len(FLANK_SNPS) + 2
     result = subprocess.run(
         [sys.executable, "-m", "ATARVA.core", "genotype", "-f", str(fa), "-b", str(bam), "-r", str(bed),
-         "-o", str(out), "-t", str(threads)],
+         "-o", str(out), "-t", str(threads), "--snp-count", str(snp_count)],
         cwd=REPO, capture_output=True, text=True, env={**os.environ, "PYTHONHASHSEED": "0"},
     )
     assert result.returncode == 0, result.stderr

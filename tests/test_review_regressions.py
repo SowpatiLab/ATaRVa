@@ -66,7 +66,16 @@ def test_catalog_only_gvcf_copy_number(merge_inputs):
     assert len(records) == 4
     for record in records[1:]:
         assert 'REFCN=2' in record[7].split(';')
+        assert not any(field.startswith('AC=') for field in record[7].split(';'))
         assert record[9] == './.:.'
+
+
+@pytest.mark.parametrize('length_based', [False, True])
+def test_merge_omits_legacy_ac_for_no_alt(merge_inputs, length_based):
+    record, = merge_inputs([(10, '.', 'GT:DP', '0/0:12')], length_based=length_based)
+    assert record[4] == '.'
+    assert not any(field.startswith('AC=') for field in record[7].split(';'))
+    assert 'AN=2' in record[7].split(';')
 
 
 @pytest.mark.parametrize('gt,ac', [('1/1', '2'), ('0/1', '1')])

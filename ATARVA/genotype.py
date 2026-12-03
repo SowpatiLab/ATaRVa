@@ -79,7 +79,7 @@ def genotype_parser(subparsers):
     
     # Misc
     opt.add_argument('-t',   '--threads',      metavar='<INT>',     type=int, default=1, help='number of worker processes [default: 1]')
-    opt.add_argument('-log', '--debug-mode',   action='store_true', default=False, help='write locus diagnostics to <output_stem>_debug.log')
+    opt.add_argument('-log', '--debug-mode',   action='store_true', default=False, help='write locus diagnostics to <output_stem>_debug.log and allele-length histograms to the VCF')
     opt.add_argument('--detailed',       action='store_true', default=False, help='write per-read allele, methylation, and strand information to <output_stem>_reads.tsv')
     opt.add_argument('--strict',         action='store_true', help='retain catalog boundaries; set FV=1 when a flanking insertion would extend the allele [default: False]')
     opt.add_argument('--gvcf',           action='store_true', help="gvcf mode: write gVCF output. Include all loci from the reference catalog in the VCF. [Default: False]")

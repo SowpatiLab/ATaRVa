@@ -189,7 +189,9 @@ Optional arguments:
                         KDE modeling for genotyping [default: False]
   -t <INT>, --threads <INT>
                         number of worker processes [default: 1]
-  -log, --debug-mode    write locus diagnostics to <output_stem>_debug.log
+  -log, --debug-mode, --debug
+                        write locus diagnostics to <output_stem>_debug.log and
+                        allele-length histograms to the VCF
   --detailed            write per-read allele, methylation, and strand
                         information to <output_stem>_reads.tsv
   --strict              retain catalog boundaries; set FV=1 when a flanking
@@ -329,10 +331,12 @@ Includes every catalog locus on selected contigs. Uncovered loci have missing GT
 **Default**: *1*<br>
 Number of worker processes. Overlapping loci are kept together, so some workers may have empty chunks.
 
-### `-log or --debug-mode`
+### `--debug`, `--debug-mode`, or `-log`
 **Expects**: *BOOLEAN*<br>
 **Default**: *False*<br>
 Writes `<output_stem>_debug.log` with per-locus flank-insertion statistics and captured alignment-library warnings. Worker logs are merged and temporary fragments removed. A new run replaces the previous log. The log can be empty if no locus has enough read support. It is separate from console output; capture both console streams with `>run.log 2>&1`. The `Elapsed time` label reports wall-clock seconds.
+
+Adds the `ALH` FORMAT field to the VCF with read allele-length histograms for each locus.
 
 ### `--detailed`
 **Default**: *False*<br>
@@ -467,7 +471,7 @@ appear without `--gvcf`.
 
 | INFO | Description |
 |------|-------------|
-| AC | How many times each ALT allele appears in the sample’s genotype, in the same order as the ALT alleles. |
+| AC | How many times each ALT allele appears in the sample’s genotype, in the same order as the ALT alleles. Omitted when ALT is `.`. |
 | AN | Total number of alleles called in the sample’s genotype. |
 | MOTIF | Repeat motif from the catalog. |
 | START | Zero-based catalog start position. |
@@ -489,16 +493,18 @@ appear without `--gvcf`.
 | AR | Lower and upper allele-length bounds for each read cluster, formatted as `lower-upper`. Bounds are calculated from the 2.5th and 97.5th percentiles and rounded. |
 | SD | Number of reads supporting each haplogroup or cluster. |
 | DP | Number of supporting spanning reads at the locus. |
-| SN | Number of informative SNPs used for SNP-based phasing. |
-| SQ | SNP quality values used by the phasing implementation. |
+| SN | Number of SNPs selected for SNP-based phasing. |
+| SQ | Maximum Phred base quality among alternate observations at each SNP counted in SN. |
 | MA | Mean of the per-read methylation averages for reads with methylation information in the haplogroup, rounded to two decimal places. |
 | MR | Number of haplogroup reads with methylation information used for MA. |
 | DS | Motif-decomposed representation of each allele sequence called in the sample. This can include the reference allele if called. See [motif decomposition](#motif-decomposition-longest-pure-motif-lpm-and-longest-pure-segment-lps). |
 | MV | Encoded per-CpG methylation information for visualization, when `--methviz` is enabled and information is available. |
 | OL | Hyphen-separated read allele lengths outside the cluster's AR bounds, followed where available by lengths of unphased reads. Groups are comma-separated. |
 | FV | `1` in strict mode when a matching flanking insertion would extend the allele; otherwise `0`. |
-| PS | Phase set from input read tags for a phased call. |
+| PS | Phase set from input read tags for a haplotag-phased call. Valid values are nonnegative 32-bit integers. |
+| ALH | Debug-only read allele-length histograms for H1, H2, and unassigned reads, in that order. Each bin is `length-count` with length in base pairs. Bins are sorted by length and separated by `\|`. |
 
+For example, `30-2|33-5,42-6,27-1` reports two H1 reads at 30 bp and five at 33 bp, six H2 reads at 42 bp, and one unassigned read at 27 bp. A dot marks an empty group. A call with one supporting read group uses H1. If low depth prevents genotyping, retained reads go in the unassigned group. Their lengths come from the aligned repeat interval when the tool skips flank processing. An uncovered locus reports a single dot. Histograms cover the reads retained at the locus after read filtering and the depth cap.
 
 
 ### Motif decomposition, Longest Pure Motif (LPM) and Longest Pure Segment (LPS)

@@ -101,10 +101,12 @@ def phased_reads(n_hp1, n_hp2, ps=500, start=0):
     return reads
 
 
-def test_haplotag_phases_locus(tmp_path):
+@pytest.mark.parametrize("input_ps,output_ps", [(500, 500), ("500", 500), ("invalid", None)])
+def test_haplotag_phases_locus(tmp_path, input_ps, output_ps):
     """All reads tagged, one phase set: the call comes from the haplotags, HP1 allele first."""
-    s = run_atarva(tmp_path, phased_reads(10, 10), ["--haplotag", "HP"])
-    assert s["PS"] == "500"
+    s = run_atarva(tmp_path, phased_reads(10, 10, ps=input_ps), ["--haplotag", "HP"])
+    with pysam.VariantFile(str(tmp_path / "out.vcf")) as vcf:
+        assert next(vcf).samples[0]["PS"] == output_ps
     assert s["GT"] == "1|0"
     assert s["AL"] == "42,30"
     assert s["SD"] == "10,10"

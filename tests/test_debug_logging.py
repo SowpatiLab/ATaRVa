@@ -8,7 +8,7 @@ from pathlib import Path
 import pysam
 import pytest
 
-from test_haplotag import build_inputs, make_read
+from test_haplotag import build_inputs, make_read, phased_reads
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -74,9 +74,51 @@ def test_debug_log_names_and_contents(tmp_path, debug_inputs, multiple, threads,
         lines = (tmp_path / name).read_text().splitlines()
         assert len(lines) == len(EXPECTED_LINES)
         assert set(lines) == EXPECTED_LINES
+        with pysam.VariantFile(str(tmp_path / name.replace("_debug.log", ".vcf"))) as vcf:
+            for record in vcf:
+                assert record.samples[0]["ALH"] == ("6-12", ".", ".")
 
 
 def test_no_debug_log_without_debug_mode(tmp_path, debug_inputs):
     fasta, regions, bam = debug_inputs
     run_genotype(tmp_path, fasta, regions, [bam], ["-o", "custom.vcf"])
     assert not list(tmp_path.rglob("*.log"))
+    with pysam.VariantFile(str(tmp_path / "custom.vcf")) as vcf:
+        assert "ALH" not in vcf.header.formats
+        assert all("ALH" not in record.format for record in vcf)
+
+
+def test_debug_allele_histograms_use_haplogroup_membership(tmp_path):
+    reads = phased_reads(9, 10)
+    reads += [
+        make_read("hp1_reference_length", 20, expanded=False, hp=1, ps=500),
+        make_read("untagged_reference_length", 21, expanded=False),
+        make_read("untagged_expanded_length", 22, expanded=True),
+    ]
+    fasta, regions, bam = build_inputs(tmp_path, reads)
+    run_genotype(tmp_path, fasta, str(regions), [bam], [
+        "--debug", "--haplotag", "HP", "--flank", "10", "-o", "histograms.vcf",
+    ])
+
+    with pysam.VariantFile(str(tmp_path / "histograms.vcf")) as vcf:
+        assert vcf.header.formats["ALH"].number == 3
+        assert vcf.header.formats["ALH"].type == "String"
+        record, = vcf
+        assert record.samples[0]["ALH"] == ("30-1|42-9", "30-10", "30-1|42-1")
+
+
+def test_debug_allele_histograms_for_failed_calls(tmp_path, debug_inputs):
+    fasta, _, bam = debug_inputs
+    bed = tmp_path / "failed_loci.bed"
+    bed.write_text("chrT\t100\t106\tCAG\t3\nchrT\t1000\t1006\tCAG\t3\n")
+    regions = pysam.tabix_index(str(bed), preset="bed", force=True)
+    run_genotype(tmp_path, fasta, regions, [bam], [
+        "--debug", "--gvcf", "--min-reads", "20", "-o", "failed.vcf",
+    ])
+
+    with pysam.VariantFile(str(tmp_path / "failed.vcf")) as vcf:
+        uncovered, low_depth = vcf
+        assert "FAIL" in uncovered.filter
+        assert uncovered.samples[0]["ALH"] == (".",)
+        assert "LESS_READS" in low_depth.filter
+        assert low_depth.samples[0]["ALH"] == (".", ".", "6-12")

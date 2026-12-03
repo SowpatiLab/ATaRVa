@@ -144,10 +144,6 @@ def merge_snpreadsets(cooper, locus, locus_data, sig_snp_data, ordered_sig_snps)
 
     snps     = ordered_sig_snps[:cooper.args.snp_count]
 
-    # --- compute quality values for top SNPs ---
-    snp_quals = [max(list([max(list(x.values())) for x in sig_snp_data[pos]['qual'].values()])) for pos in ordered_sig_snps]
-    snp_quals = ','.join(str(int(q)) for q in snp_quals)
-
     # --- compute pairwise mismatch scores between SNPs ---
     mismatch_scores = {}                  # {pos_a: {pos_b: mismatch_score}}
 
@@ -230,7 +226,7 @@ def merge_snpreadsets(cooper, locus, locus_data, sig_snp_data, ordered_sig_snps)
         locus_data.phase_mode         = 'snp'
         locus_data.hap_category       = 0
         locus_data.n_phasing_snps     = len(final_snp_dict)
-        locus_data.phasing_snp_quals  = snp_quals
+        locus_data.phasing_snp_quals  = selected_snp_qualities(sig_snp_data, final_snp_dict)
 
         return min_snp_pos
 
@@ -287,6 +283,13 @@ def _cluster_reads(score, num_reads):
     return cluster1, cluster2
 
 
+def selected_snp_qualities(snp_data, positions):
+    return ','.join(
+        str(int(max(max(qualities.values()) for qualities in snp_data[pos]['qual'].values())))
+        for pos in positions
+    )
+
+
 def qvalue_phasing(cooper, locus, locus_data, sig_snp_data, ordered_sig_snps):
     """
     Phase reads into two haplotype clusters using SNP allele information and quality values.
@@ -329,11 +332,6 @@ def qvalue_phasing(cooper, locus, locus_data, sig_snp_data, ordered_sig_snps):
     min_snp_pos  = min(ordered_sig_snps)
     sorted_reads = sorted(locus_data.reads)
     num_reads    = len(sorted_reads)
-
-    snp_quals = ','.join(
-        str(int(max(max(x.values()) for x in sig_snp_data[pos]['qual'].values())))
-        for pos in ordered_sig_snps
-    )
 
     # --- pairwise score matrix (vectorized) ---
     read_idx   = {r: i for i, r in enumerate(sorted_reads)}
@@ -385,8 +383,8 @@ def qvalue_phasing(cooper, locus, locus_data, sig_snp_data, ordered_sig_snps):
         locus_data.is_genotyped      = True
         locus_data.phase_mode        = 'snp'
         locus_data.hap_category      = 0
-        locus_data.n_phasing_snps    = len(sig_snp_data)
-        locus_data.phasing_snp_quals = snp_quals
+        locus_data.n_phasing_snps    = len(ordered_sig_snps)
+        locus_data.phasing_snp_quals = selected_snp_qualities(sig_snp_data, ordered_sig_snps)
         return min_snp_pos
 
     locus_data.is_genotyped = False

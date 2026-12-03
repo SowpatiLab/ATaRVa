@@ -311,31 +311,22 @@ def tamatr(args):
                             consensus_seq = '<DEL>' if alen == 0 else consensus(list(alt_counts[alen].elements()))
                             new_alts[gt_values[alen] - 1] = consensus_seq
                         alts = new_alts
-                        if "AC" in first[7]:
-                            ac_idx = first[7].index("AC=")
-                            sc_idx = first[7].index(";", ac_idx) if ";" in first[7][ac_idx:] else len(first[7])
-                            ac_value = ",".join(str(sum(alt_counts[allele_len(a)].values())) for a in alts)
-                            first[7] = first[7][:ac_idx] + f'AC={ac_value}' + first[7][sc_idx:]
-                    elif not length_based:
-                        if "AC" in first[7]:
-                            ac_idx = first[7].index("AC=")
-                            sc_idx = first[7].index(";", ac_idx) if ";" in first[7][ac_idx:] else len(first[7])
-                            ac_value = ",".join([str(alt_counts[a]) for a in alts])
-                            first[7] = first[7][:ac_idx] + f'AC={ac_value}' + first[7][sc_idx:]
-                    
-                    if "AN" in first[7]:
-                        an_idx = first[7].index("AN=")
-                        sc_idx = first[7].index(";", an_idx) if ";" in first[7][an_idx:] else len(first[7])
-                        first[7] = first[7][:an_idx] + f'AN={an_value}' + first[7][sc_idx:]
+                        allele_counts = [sum(alt_counts[allele_len(a)].values()) for a in alts]
                     else:
-                        first[7] += f';AN={an_value}'
+                        allele_counts = [alt_counts[a] for a in alts]
+
+                    info = [field for field in first[7].split(";")
+                            if field not in ("", ".") and not field.startswith(("AC=", "AN="))]
+                    info.append(f'AN={an_value}')
+                    if allele_counts:
+                        info.append('AC=' + ','.join(map(str, allele_counts)))
                     alts = ','.join(alts) if alts else "."
-                    buf.append( "\t".join([first[0], first[1], first[2], first[3], alts, ".", filter, first[7], ":".join(keys), "\t".join(cols)]))
+                    buf.append( "\t".join([first[0], first[1], first[2], first[3], alts, ".", filter, ";".join(info), ":".join(keys), "\t".join(cols)]))
 
                 elif len(group) == 0:
                     if gvcf:
                         ref_seq = key[3]
-                        info = f'AC=0;AN=0;MOTIF={key[2]};START={key[0]};END={key[1]};ID=.;REFCN={(key[1]-key[0])//len(key[2])}'
+                        info = f'AN=0;MOTIF={key[2]};START={key[0]};END={key[1]};ID=.;REFCN={(key[1]-key[0])//len(key[2])}'
                         filter = "FAIL"
                         buf.append( "\t".join([locus[0], str(int(locus[1])+1), '.', ref_seq, '.', '.', filter, info, ":".join(keys), "\t".join(cols)]))
 
@@ -443,7 +434,11 @@ def run_merge(args):
     avail  = {l.split("ID=")[1].split(",")[0]: l for l in hdr0 if l.startswith("##FORMAT=<ID=")}
     header = [l.rstrip("\n") for l in hdr0
               if l.startswith("##") and not l.startswith("##FORMAT")
-              and not l.startswith("##bcftools") and not l.startswith("##source=")]
+              and not l.startswith(("##bcftools", "##source=", "##INFO=<ID=AC,", "##INFO=<ID=AN,"))]
+    header.extend([
+        '##INFO=<ID=AC,Number=A,Type=Integer,Description="Allele count in called genotypes for each ALT allele, in ALT order">',
+        '##INFO=<ID=AN,Number=1,Type=Integer,Description="Number of alleles in called genotypes">',
+    ])
     header += [avail[k].rstrip("\n") for k in keys if k in avail]
     header.append("#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t" + "\t".join(samples))
 
