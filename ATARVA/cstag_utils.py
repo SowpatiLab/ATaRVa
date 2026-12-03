@@ -87,7 +87,6 @@ def parse_cstag(cooper, read):
             match_len = 1
             update_snps(cooper_snp_data, cooper_sorted_snps, cooper_loci_keys, cooper_loci_info, cooper_read_data, cooper_prev_reads,
                         snp_qual_cutoff, haploid, read, rpos, qpos, insert_positions, False)
-            # update_snps(cooper, read, rpos, qpos, insert_positions, False)
 
             qpos += match_len; rpos += match_len
             if repeat_index < n_loci and rpos >= loci_coords[repeat_index][0]:

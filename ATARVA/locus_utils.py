@@ -79,7 +79,7 @@ def record_ref_snps(cooper, new_reads, locus_start, locus_end):
             continue
 
         alt_snps = read.snps
-        dels = read.dels
+        dels     = read.dels
 
         if dels:
             for pos in candidates:
