@@ -5,6 +5,30 @@ from itertools import accumulate
 from ATARVA.structures import SNP
 
 
+NO_SNP_RANGE = 3
+
+
+def mask_indel_snps(read, read_data):
+    """Record the complete indel mask before any SNPs from this read are added.
+
+    Reference coordinates are used for every parsing path. Insertions (and
+    the existing B extension) mask p-3 through p+3; a deletion of length L
+    masks p-3 through p+L+3, inclusive. Reference skips advance the cursor
+    but are not treated as deletions.
+    """
+    rpos = read.ref_start
+    no_snps = read_data.no_snps
+    for operation, length in read.cigartuples:
+        if operation in (1, 9):
+            no_snps.update(range(max(0, rpos - NO_SNP_RANGE), rpos + NO_SNP_RANGE + 1))
+        elif operation == 2:
+            no_snps.update(range(max(0, rpos - NO_SNP_RANGE), rpos + length + NO_SNP_RANGE + 1))
+            rpos += length
+        elif operation in (0, 3, 7, 8):
+            rpos += length
+    return no_snps
+
+
 def make_checker(ranges):
     """Build a function that tells whether a position falls in any (start, end) range."""
     merged = []

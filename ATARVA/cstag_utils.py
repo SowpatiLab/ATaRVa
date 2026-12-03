@@ -1,6 +1,5 @@
-from ATARVA.md_utils import update_snps
+from ATARVA.md_utils import update_snps, mask_indel_snps
 from ATARVA.operation_utils import match_jump, N_jump, deletion_jump, insertion_jump, B_jump
-from ATARVA.md_utils import update_snps
 
 def parse_cstag(cooper, read):
     """
@@ -47,7 +46,7 @@ def parse_cstag(cooper, read):
     qquals     = read.query_qualities
 
 
-    no_snp_range = 3
+    mask_indel_snps(read, cooper_read_data[read_index])
 
     # The *_jump helpers return 0 without side effects when the operation ends before the
     # flank start of loci_coords[repeat_index], or when every locus has been passed: skip those calls.
@@ -88,7 +87,6 @@ def parse_cstag(cooper, read):
             match_len = 1
             update_snps(cooper_snp_data, cooper_sorted_snps, cooper_loci_keys, cooper_loci_info, cooper_read_data, cooper_prev_reads,
                         snp_qual_cutoff, haploid, read, rpos, qpos, insert_positions, False)
-            # update_snps(cooper, read, rpos, qpos, insert_positions, False)
 
             qpos += match_len; rpos += match_len
             if repeat_index < n_loci and rpos >= loci_coords[repeat_index][0]:
@@ -102,7 +100,6 @@ def parse_cstag(cooper, read):
                 i += 1
 
             insert_positions[rpos] = insert_len
-            cooper_read_data[read_index].no_snps.update(range(rpos-no_snp_range, rpos + 1 + no_snp_range))
             homopolymer_insert = False
             if len(set(read.query_sequence[qpos:qpos+insert_len])) == 1: homopolymer_insert = True
 
@@ -118,7 +115,6 @@ def parse_cstag(cooper, read):
                 i += 1
             insert_len = int(insert_len)
             insert_positions[rpos] = insert_len
-            cooper_read_data[read_index].no_snps.update(range(rpos-no_snp_range, rpos + 1 + no_snp_range))
             homopolymer_insert = False
 
             qpos += insert_len
@@ -132,7 +128,6 @@ def parse_cstag(cooper, read):
                 i += 1
             if not haploid:
                 cooper_read_data[read_index].dels.extend([rpos, rpos + deletion_len])
-                cooper_read_data[read_index].no_snps.update(range(rpos-no_snp_range, rpos + deletion_len + 1 + no_snp_range))
             rpos += deletion_len
             if repeat_index < n_loci and rpos >= loci_coords[repeat_index][0]:
                 repeat_index += deletion_jump(read, rpos, qpos, deletion_len, repeat_index, locus_query_range, flank_query_range,
