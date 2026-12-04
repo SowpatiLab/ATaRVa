@@ -80,19 +80,6 @@ docker buildx version
 docker buildx build --check .
 ```
 
-### Building release artifacts
-
-From a clean checkout, run these commands with Python 3.10–3.12 and the
-`build` and `twine` packages installed. The platform tags match the bundled
-native libraries.
-
-```bash
-python -m build --sdist
-python -m build --wheel --config-setting=--build-option=--plat-name=manylinux_2_17_x86_64
-python -m build --wheel --config-setting=--build-option=--plat-name=macosx_26_0_arm64
-python -m twine check --strict dist/*
-```
-
 ## Usage
 The help message and available subcommands can be accessed using
 
