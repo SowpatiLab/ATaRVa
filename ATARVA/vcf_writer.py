@@ -8,7 +8,6 @@ from ATARVA.locus_utils import break_locuskey
 
 SA_DROP_DISTANCE = 1000000    # distance beyond which supplementary alignments are dropped from memory
 FORMAT  = 'GT:AL:CN:LPM:LPS:AR:SD:DP:SN:SQ:MA:MR:DS:MV:OL:FV:PS'
-HISTOGRAM_FORMAT = 'ALH'
 QUAL = '.'
 def fail_format(depth=0):
     return f'.:.:.:.:.:.:.:{depth}:.:.:.:.:.:.:.:.:.'
@@ -25,25 +24,27 @@ def format_values(values):
 
 def _allele_length_histograms(locus_data, hap_read_sets):
     if locus_data is None or not locus_data.reads:
-        return '.'
+        return '.', '.'
 
     reads = set(locus_data.reads)
     hap1 = reads.intersection(hap_read_sets[0])
     hap2 = reads.intersection(hap_read_sets[1])
-    histograms = []
+    lengths_by_group = []
+    counts_by_group  = []
     for group in (hap1, hap2, reads - hap1 - hap2):
         counts = Counter(locus_data.read_alens[read][0] for read in group)
-        bins = '/'.join(f'{length}-{count}' for length, count in sorted(counts.items()))
-        histograms.append(bins or '.')
-    return ','.join(histograms)
+        lengths = sorted(counts)
+        lengths_by_group.append('-'.join(str(length) for length in lengths) or '.')
+        counts_by_group.append('-'.join(str(counts[length]) for length in lengths) or '.')
+    return ','.join(lengths_by_group), ','.join(counts_by_group)
 
 
 def _sample_columns(args, sample, locus_data=None, hap_read_sets=((), ())):
     if not args.debug_mode:
         return FORMAT, sample
 
-    histogram = _allele_length_histograms(locus_data, hap_read_sets)
-    return f'{FORMAT}:{HISTOGRAM_FORMAT}', f'{sample}:{histogram}'
+    lengths, counts = _allele_length_histograms(locus_data, hap_read_sets)
+    return f'{FORMAT}:RAL:RAF', f'{sample}:{lengths}:{counts}'
 
 
 def phase_set(locus_data):
@@ -117,10 +118,12 @@ def vcf_writer(args, out, bam, bam_name):
     vcf_header.formats.add("PS",   number=1,   type="Integer",  description="Phase set copied from valid input read PS tags for a haplotag-phased call")
     if args.debug_mode:
         vcf_header.formats.add(
-            HISTOGRAM_FORMAT, number=3, type="String",
-            description="Read allele-length histograms for H1, H2, and unassigned reads, in that order. "
-                        "Bins are length-in-base-pairs and read count joined by a hyphen and separated by |. "
-                        "A dot marks an empty group."
+            "RAL", number=3, type="String",
+            description="Distinct read allele lengths in base pairs for each haplogroup, and unassigned reads, in the order of genotype."
+        )
+        vcf_header.formats.add(
+            "RAF", number=3, type="String",
+            description="Read counts for each length in RAL, in the same group and length order."
         )
 
     out.write(str(vcf_header))

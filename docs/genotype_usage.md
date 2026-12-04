@@ -336,7 +336,7 @@ Number of worker processes. Overlapping loci are kept together, so some workers 
 **Default**: *False*<br>
 Writes `<output_stem>_debug.log` with per-locus flank-insertion statistics and captured alignment-library warnings. Worker logs are merged and temporary fragments removed. A new run replaces the previous log. The log can be empty if no locus has enough read support. It is separate from console output; capture both console streams with `>run.log 2>&1`. The `Elapsed time` label reports wall-clock seconds.
 
-Adds the `ALH` FORMAT field to the VCF with read allele-length histograms for each locus.
+Adds the `RAL` and `RAF` FORMAT fields to the VCF with read allele-length histograms for each locus.
 
 ### `--detailed`
 **Default**: *False*<br>
@@ -502,9 +502,12 @@ appear without `--gvcf`.
 | OL | Hyphen-separated read allele lengths outside the cluster's AR bounds, followed where available by lengths of unphased reads. Groups are comma-separated. |
 | FV | `1` in strict mode when a matching flanking insertion would extend the allele; otherwise `0`. |
 | PS | Phase set from input read tags for a haplotag-phased call. Valid values are nonnegative 32-bit integers. |
-| ALH | Debug-only read allele-length histograms for H1, H2, and unassigned reads, in that order. Each bin is `length-count` with length in base pairs. Bins are sorted by length and separated by `\|`. |
+| RAL | Debug-only distinct read allele lengths in base pairs, sorted within each group. |
+| RAF | Debug-only read counts corresponding to the lengths in RAL, in the same order. |
 
-For example, `30-2|33-5,42-6,27-1` reports two H1 reads at 30 bp and five at 33 bp, six H2 reads at 42 bp, and one unassigned read at 27 bp. A dot marks an empty group. A call with one supporting read group uses H1. If low depth prevents genotyping, retained reads go in the unassigned group. Their lengths come from the aligned repeat interval when the tool skips flank processing. An uncovered locus reports a single dot. Histograms cover the reads retained at the locus after read filtering and the depth cap.
+Both fields use commas between groups in H1, H2, unassigned order and hyphens between entries within each group. For example, if FORMAT ends in `RAL:RAF`, the sample values `30-33,42,27:2-5,6,1` report two H1 reads at 30 bp and five at 33 bp, six H2 reads at 42 bp, and one unassigned read at 27 bp.
+
+A dot marks an empty group. A call with one supporting read group uses H1. If low depth prevents genotyping, retained reads go in the unassigned group. Their lengths come from the aligned repeat interval when the tool skips flank processing. An uncovered locus reports a single dot in each field. Histograms cover the reads retained at the locus after read filtering and the depth cap.
 
 
 ### Motif decomposition, Longest Pure Motif (LPM) and Longest Pure Segment (LPS)

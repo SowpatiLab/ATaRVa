@@ -76,7 +76,8 @@ def test_debug_log_names_and_contents(tmp_path, debug_inputs, multiple, threads,
         assert set(lines) == EXPECTED_LINES
         with pysam.VariantFile(str(tmp_path / name.replace("_debug.log", ".vcf"))) as vcf:
             for record in vcf:
-                assert record.samples[0]["ALH"] == ("6-12", ".", ".")
+                assert record.samples[0]["RAL"] == ("6", ".", ".")
+                assert record.samples[0]["RAF"] == ("12", ".", ".")
 
 
 def test_no_debug_log_without_debug_mode(tmp_path, debug_inputs):
@@ -84,8 +85,9 @@ def test_no_debug_log_without_debug_mode(tmp_path, debug_inputs):
     run_genotype(tmp_path, fasta, regions, [bam], ["-o", "custom.vcf"])
     assert not list(tmp_path.rglob("*.log"))
     with pysam.VariantFile(str(tmp_path / "custom.vcf")) as vcf:
-        assert "ALH" not in vcf.header.formats
-        assert all("ALH" not in record.format for record in vcf)
+        histogram_fields = {"RAL", "RAF"}
+        assert histogram_fields.isdisjoint(vcf.header.formats)
+        assert all(histogram_fields.isdisjoint(record.format) for record in vcf)
 
 
 def test_debug_allele_histograms_use_haplogroup_membership(tmp_path):
@@ -101,10 +103,12 @@ def test_debug_allele_histograms_use_haplogroup_membership(tmp_path):
     ])
 
     with pysam.VariantFile(str(tmp_path / "histograms.vcf")) as vcf:
-        assert vcf.header.formats["ALH"].number == 3
-        assert vcf.header.formats["ALH"].type == "String"
+        for key in ("RAL", "RAF"):
+            assert vcf.header.formats[key].number == 3
+            assert vcf.header.formats[key].type == "String"
         record, = vcf
-        assert record.samples[0]["ALH"] == ("30-1|42-9", "30-10", "30-1|42-1")
+        assert record.samples[0]["RAL"] == ("30-42", "30", "30-42")
+        assert record.samples[0]["RAF"] == ("1-9", "10", "1-1")
 
 
 def test_debug_allele_histograms_for_failed_calls(tmp_path, debug_inputs):
@@ -119,6 +123,8 @@ def test_debug_allele_histograms_for_failed_calls(tmp_path, debug_inputs):
     with pysam.VariantFile(str(tmp_path / "failed.vcf")) as vcf:
         uncovered, low_depth = vcf
         assert "FAIL" in uncovered.filter
-        assert uncovered.samples[0]["ALH"] == (".",)
+        assert uncovered.samples[0]["RAL"] == (".",)
+        assert uncovered.samples[0]["RAF"] == (".",)
         assert "LESS_READS" in low_depth.filter
-        assert low_depth.samples[0]["ALH"] == (".", ".", "6-12")
+        assert low_depth.samples[0]["RAL"] == (".", ".", "6")
+        assert low_depth.samples[0]["RAF"] == (".", ".", "12")
