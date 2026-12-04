@@ -1,6 +1,7 @@
 # ATaRVa - a tandem repeat genotyper
-![Badge-PyPI](https://img.shields.io/badge/PyPI-v0.9.5-brightgreen)
-![Badge-License](https://img.shields.io/badge/License-MIT-blue)
+
+[![Git](https://img.shields.io/badge/Git-F05032?logo=git&logoColor=white)](https://git-scm.com/)
+[![Version](https://img.shields.io/github/v/release/dashnowlab/ATaRVa)](https://github.com/dashnowlab/ATaRVa/releases)
 
 <p align=center>
   <img src="lib/ATaRVa_logo.png" alt="Logo of ATaRVa" width="200"/>
@@ -54,6 +55,10 @@ Both of the methods add a console command `atarva`, which can be executed from a
 
 Use Python **3.10–3.12**, matching the package's supported Python range.
 
+The bundled Smith–Waterman libraries support glibc-based Linux on x86-64
+and macOS 26 or later on Apple Silicon. The Docker image installs a native
+Linux library and can also be built on ARM64.
+
 ### Docker installation
 Build from the repository root, containing `Dockerfile`, `pyproject.toml`, and
 `ATARVA/`. The image installs this local checkout and its dependencies using
@@ -73,6 +78,19 @@ before building:
 ```bash
 docker buildx version
 docker buildx build --check .
+```
+
+### Building release artifacts
+
+From a clean checkout, run these commands with Python 3.10–3.12 and the
+`build` and `twine` packages installed. The platform tags match the bundled
+native libraries.
+
+```bash
+python -m build --sdist
+python -m build --wheel --config-setting=--build-option=--plat-name=manylinux_2_17_x86_64
+python -m build --wheel --config-setting=--build-option=--plat-name=macosx_26_0_arm64
+python -m twine check --strict dist/*
 ```
 
 ## Usage

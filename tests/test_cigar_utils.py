@@ -54,8 +54,9 @@ def parse_read(cooper, cigar, sequence, qualities=None, index=1, md=None):
     ("5=3X27=", "A" * 5 + "CGT" + "A" * 27, {105: "C", 106: "G", 107: "T"}),
     ("5=1X29=", "A" * 5 + "C" + "A" * 29, {105: "C"}),
     ("18=15X2=", "A" * 18 + "CGT" * 5 + "AA", {118: "C", 119: "G", 131: "G", 132: "T"}),
-    ("2S3=2I2=3X27=", "TTAAAGGAACGT" + "A" * 27, {105: "C", 106: "G", 107: "T"}),
-    ("2S3=2D2=3X27=", "TTAAAAACGT" + "A" * 27, {107: "C", 108: "G", 109: "T"}),
+    # In both cases the first two mismatches fall inside the indel mask.
+    ("2S3=2I2=3X27=", "TTAAAGGAACGT" + "A" * 27, {107: "T"}),
+    ("2S3=2D2=3X27=", "TTAAAAACGT" + "A" * 27, {109: "T"}),
 ])
 def test_x_operations_record_every_eligible_base(cigar, sequence, expected):
     cooper = make_cooper()

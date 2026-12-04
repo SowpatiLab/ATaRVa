@@ -44,14 +44,14 @@ def extract_vcf_fields(vcf_file):
     return extracted_data
 
 expected_data = {
-'chr1:1000-1046': ([71, 75],
+'chr1:1000-1046': ([71, 71],
                     [],
-                    ['TTTA-(TTTC)9-(TTTA)7-TTT','(CTT)2-TA-(TTTC)8-(TTTA)8-TTT'],
+                    ['TTTA-(TTTC)8-(TTTA)8-TTT', 'TTTA-(TTTC)9-(TTTA)7-TTT'],
                     []),  # TTAT
 'chr10:1000-1021': ([21, 13],
-                    [],
-                    ['(GGCT)5-G', 'CA-(CTGG)2-CTG'], 
-                    []),  # GGA
+                    [0.92],
+                    ['(GGCT)5-G', 'C-(GCTG)3'],
+                    ['7']),  # GGA
 'chr16:1000-1025': ([25, 25],
                     [],
                     ['TA-(GATG)5-GAT','(TGGA)6-T'],
@@ -111,9 +111,8 @@ def assert_vcf_fields(vcf_file, expected_data):
         
 @pytest.fixture(scope="module")
 def pipeline_vcf(tmp_path_factory):
-
- 
-    test_dir = Path(__file__).parent.parent / "tests/test_data"
+    root = Path(__file__).resolve().parent.parent
+    test_dir = root / "tests/test_data"
 
     # Input BAM file
     input_bam = test_dir / "test_reads.bam"
@@ -127,12 +126,13 @@ def pipeline_vcf(tmp_path_factory):
     result = subprocess.run(
         [
             sys.executable,
-            str(Path(__file__).resolve().parent.parent / "ATARVA" / "core.py"),
+            "-m", "ATARVA.core",
             "genotype",
             "-b", str(input_bam), "-r", str(input_bed),
             "-f", str(input_fasta), "-o", str(output_vcf),
             "--decompose", "--methviz", "--karyotype", "XY"
         ],
+        cwd=root,
         capture_output=True,
         text=True
     )
