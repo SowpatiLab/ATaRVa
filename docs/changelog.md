@@ -1,23 +1,42 @@
 ## Changelog
 
 ### Unreleased
-* Clarified Docker engine prerequisites, optional Buildx configuration checks, separate reference/data mounts, index files, and output locations.
-* Added GNU autotools for Parasail source builds on ARM64 and a native Parasail alignment smoke check to the Docker image.
-* Rebuilt the Docker recipe around Python 3.12 and the local checkout, with the installed CLI entry point, native SSW library, and build-time smoke checks. Added data-mount examples and a restricted build context.
-* Fixed merge worker boundaries dropping final loci and cached FORMAT indexes using stale columns.
-* Preserved symbolic deletions in length-based merge and corrected catalog-only gVCF reference copy numbers.
-* Fixed space/comma-separated merge list options, always including GT first.
-* Rejected duplicate input sample stems before output files can be overwritten.
-* Clamped neighbor fetches at contig starts and selected long-consensus lengths numerically.
-* Documented the current `--detailed` per-read report, including its `_reads.tsv` name and STRAND column.
-* Updated CLI help and guides for current flags, amplicon defaults, VCF fields, and output-directory behavior.
-* Documented the remaining SAM regional-fetching limitation.
-* Aligned Python installation metadata with the Python 3.10 source minimum and NumPy 1.26.4's Python 3.12 support ceiling.
-* Corrected README copies, local documentation links, image names, and executable CLI examples.
+
+#### Genotyping and phasing
+
+* Fixed `--haplotag` phasing for reads with a shared phase set and corrected phase-set tracking when reads are evicted at the depth cap.
+* Corrected SNP detection for consecutive mismatches in extended CIGAR operations such as `3X`. Reads use their available alignment annotations individually.
+* Applied a shared 3-base indel exclusion mask to CIGAR, MD, and CS SNP detection, including reference-support counting. SNPs inside catalog repeats are excluded from phasing even near worker boundaries.
+* Fixed worker splitting for nested and overlapping loci and contigs with a single locus. Clamped flanking-region fetches at contig starts.
+* Bypassed the high-coverage window read-skipping heuristic in amplicon mode.
+* Sped up per-read processing, SNP window selection, and consensus outlier filtering. Corrected median-length selection for long consensus sequences.
+
+#### VCF and diagnostics
+
+* Added debug-only `RAL` and `RAF` FORMAT fields for distinct read allele lengths and corresponding read counts, in H1, H2, and unassigned order.
+* Added `--detailed` to write a `_reads.tsv` report with read IDs, haplogroup assignments, allele lengths and sequences, motif decomposition, methylation, and strand.
+* Corrected VCF FORMAT types and cardinalities for haploid and diploid calls, use of `.` for missing values, and `PS` encoding as an integer. `SN` counts selected phasing SNPs and `SQ` reports one maximum ALT base quality per selected SNP.
+* Omitted `AC` from records with no ALT allele and clarified the `END`, `REFCN`, and `FV` field descriptions.
+* Fixed debug log naming and worker-log concatenation. Each run replaces the previous debug log for the same output.
+* Handled empty indexed BAMs with a zero read-length estimate. These inputs produce header-only VCFs by default and uncovered catalog records with `--gvcf`.
+
+#### Merge
+
+* Fixed worker boundaries that could drop final or overlapping loci, and fixed FORMAT selection when input records use different column orders.
+* Recomputed `AN` and `AC` from the called genotypes in both sequence-based and length-based merges.
+* Preserved symbolic deletions in length-based merge and corrected reference copy numbers for catalog-only gVCF records.
+* Accepted space- and comma-separated merge list options and kept `GT` first in FORMAT.
+
+#### CLI, installation, and documentation
+
+* Created missing output directories for multi-sample genotyping and directory-style output paths. Rejected duplicate input sample stems before they could overwrite results.
+* Reported locus-based progress across workers, fixed duplicate progress increments, and improved worker-failure and invalid-input reporting.
+* Updated the Docker build to use Python 3.12, install the local checkout and native SSW library, and run build-time smoke checks. Added GNU autotools for ARM64 Parasail source builds and verified native Parasail alignment during the build.
+* Aligned installation metadata with Python 3.10–3.12 and pinned StringZilla to 3.12.6 in the Conda environment.
+* Updated CLI help and usage guides for flags, amplicon defaults, VCF fields, and output paths. Documented SAM regional-fetch limitations and Docker prerequisites, data mounts, and index files. Corrected README links, image names, and command examples.
 
 Historical entries below describe behavior at the time of each release;
 use the current usage guides for the available flags and defaults.
-* Applied a shared 3-base indel exclusion mask to CIGAR, MD, and CS SNP detection before collecting SNP evidence, including reference-support counting.
 
 ### v0.9.5
 * Fixed missing entries bug in merged VCF file. Added length-based merging option in VCF merging.
