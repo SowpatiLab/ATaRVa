@@ -5,6 +5,7 @@
 !pyproject.toml
 !README.md
 !LICENSE
+!LICENSE-SSW
 !ATARVA/
 !ATARVA/**
 **/__pycache__/

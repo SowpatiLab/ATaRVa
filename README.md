@@ -5,7 +5,7 @@
 [![PyPI version](https://img.shields.io/pypi/v/atarva?color=blue)](https://pypi.org/project/ATaRVa/)
 
 <p align=center>
-  <img src="lib/ATaRVa_logo.png" alt="Logo of ATaRVa" width="200"/>
+  <img src="https://raw.githubusercontent.com/SowpatiLab/ATaRVa/main/lib/ATaRVa_logo.png" alt="Logo of ATaRVa" width="200"/>
 </p>
 
 ATaRVa (pronounced uh-thur-va, IPA: /əθərvə/, Sanskrit: अथर्व) is a technology-agnostic tandem repeat genotyper, specially designed for long read data. The name expands to **A**nalysis of **Ta**ndem **R**epeat **Va**riation, and is derived from the Sanskrit word _Atharva_ meaning knowledge. ATaRVa is a collaborative effort between the [Sowpati Lab](https://genomics.ccmb.res.in/sowpatilab/) at CSIR-CCMB, India and [Dashnow Lab](http://dashnowlab.org/) at CU Anschutz, USA.
