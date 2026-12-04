@@ -119,11 +119,14 @@ def vcf_writer(args, out, bam, bam_name):
     if args.debug_mode:
         vcf_header.formats.add(
             "RAL", number=3, type="String",
-            description="Distinct read allele lengths in base pairs for each haplogroup, and unassigned reads, in the order of genotype."
+            description="Distinct allele lengths (bp) observed in reads. Comma-separated groups: one group per allele in GT, in GT order, followed"
+                        "by one group for unassigned reads. Within a group, lengths are separated by '-'. A group with no reads is '.'. "
+                        "Diploid example: 106-107-108,110-111,109."
         )
         vcf_header.formats.add(
             "RAF", number=3, type="String",
-            description="Read counts for each length in RAL, in the same group and length order."
+            description="Read count for each length in RAL. Uses the same groups and the same order as RAL, with the same separators: the Nth value"
+                        " in a group is the read count for the Nth length in the matching RAL group. Diploid example: 3-9-8,9-4,6."
         )
 
     out.write(str(vcf_header))
