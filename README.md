@@ -1,7 +1,8 @@
 # ATaRVa - a tandem repeat genotyper
 
 [![Git](https://img.shields.io/badge/Git-F05032?logo=git&logoColor=white)](https://git-scm.com/)
-[![Version](https://img.shields.io/github/v/release/dashnowlab/ATaRVa)](https://github.com/dashnowlab/ATaRVa/releases)
+[![Version](https://img.shields.io/github/v/release/sowpatilab/ATaRVa)](https://github.com/sowpatilab/ATaRVa/releases)
+[![PyPI version](https://img.shields.io/pypi/v/atarva?color=blue)](https://pypi.org/project/ATaRVa/)
 
 <p align=center>
   <img src="lib/ATaRVa_logo.png" alt="Logo of ATaRVa" width="200"/>
