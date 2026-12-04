@@ -11,7 +11,7 @@ from collections import defaultdict
 from ATARVA.decompose         import motif_decomposition, longest_pure_repeat
 from ATARVA.structures        import ReadLocusInfo, LocusInfo, ReadInfo, LocusVariation, ExtendedRead
 from ATARVA.vcf_writer        import vcf_writer, write_homozygous_call, write_heterozygous_call, write_fail_call
-from ATARVA.vcf_writer        import QUAL, FORMAT, fail_format
+from ATARVA.vcf_writer        import write_uncovered_call
 from ATARVA.operation_utils   import clean_eqsign_readseq
 from ATARVA.cstag_utils       import parse_cstag
 from ATARVA.cigar_utils       import parse_cigar
@@ -689,9 +689,7 @@ class Cooper:
                 del self.genotyped_loci[self.next_locus_key]
             else:
                 if self.args.gvcf:
-                    print(self.chrom, _start + 1, '.', self.ref.fetch(_chrom, _start, _end), '.', QUAL,
-                          'FAIL', f'AC=0;AN=0;MOTIF={_motif};START={_start};END={_end};ID=.;REFCN={(_end-_start)//len(_motif)}',
-                          FORMAT, fail_format(), file=self.outhandle, sep='\t')
+                    write_uncovered_call(self, _chrom, _start, _end, _motif)
                 self.tick_progress()    # locus never reached locus_processor (no reads)
             self.next_locus_key = next(self.region_itr, None)
 
@@ -747,7 +745,7 @@ class Cooper:
                 ALT = '<DEL>'
                 locus_data.gt_alens  = (0, 0)
                 if ucluster: locus_data.gt_ucluster = ('-'.join(ucluster), '-'.join(ucluster), None)
-                locus_data.gt_arange = f'{lower}-{upper},{lower}-{upper}'
+                locus_data.gt_arange = (f'{lower}-{upper}', f'{lower}-{upper}')
                 locus_data.gt_aseqs  = (ALT, ALT)
 
             elif max_allele == self.ref.fetch(locus.chrom, locus.start, locus.end):
@@ -757,7 +755,7 @@ class Cooper:
                 meth_data  = calculate_methylation(self, locus_data.reads, locus_data.read_methylation, ref_allele)
                 locus_data.gt_alens  = (locus.length, locus.length)
                 if ucluster: locus_data.gt_ucluster = ('-'.join(ucluster), '-'.join(ucluster), None)
-                locus_data.gt_arange = f'{lower}-{upper},{lower}-{upper}'
+                locus_data.gt_arange = (f'{lower}-{upper}', f'{lower}-{upper}')
                 locus_data.gt_aseqs  = (max_allele, max_allele)
                 locus_data.hap_meth_data  = (meth_data, meth_data)
                 if self.args.decompose:
@@ -772,7 +770,7 @@ class Cooper:
                 meth_data = calculate_methylation(self, locus_data.reads, locus_data.read_methylation, ALT)
                 locus_data.gt_alens       = (len(ALT), len(ALT))
                 if ucluster: locus_data.gt_ucluster    = ('-'.join(ucluster), '-'.join(ucluster), None)
-                locus_data.gt_arange      = f'{lower}-{upper},{lower}-{upper}'
+                locus_data.gt_arange      = (f'{lower}-{upper}', f'{lower}-{upper}')
                 locus_data.gt_aseqs       = (ALT, ALT)
                 locus_data.hap_meth_data  = (meth_data, meth_data)
                 if self.args.decompose:

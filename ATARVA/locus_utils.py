@@ -280,6 +280,10 @@ def process_locus(cooper, locus_key):
 
     # --- coverage check ---
     if locus_data.depth < cooper.args.min_reads:
+        if cooper.args.debug_mode:
+            for read_index in read_indices:
+                query_start, query_end = locus_data.read_aseqs[read_index][1]
+                locus_data.read_alens[read_index][0] = query_end - query_start
         cooper.prev_reads    = set(read_indices)
         cooper.prev_reads.clear()
         locus_data.skip_code = 0

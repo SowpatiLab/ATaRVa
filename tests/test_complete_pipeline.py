@@ -2,6 +2,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pysam
+import pytest
+
 def split_values(text, cast=str):
     """'0.0,.' -> [0.0]   (a '.' means 'no value for this allele' and is skipped)."""
     return [cast(v) for v in text.split(',') if v != '.']
@@ -24,9 +27,9 @@ def extract_vcf_fields(vcf_file):
             chrom = columns[0]
             ref = columns[3]
             alt = columns[4]
-            info_field = columns[7].split(';')
-            start = info_field[3].split('=')[1]
-            end = info_field[4].split('=')[1] 
+            info_field = dict(field.split('=', 1) for field in columns[7].split(';'))
+            start = info_field['START']
+            end = info_field['END']
             format_field = columns[8].split(':')
             sample_fields = columns[9].split(':')
 
@@ -41,14 +44,14 @@ def extract_vcf_fields(vcf_file):
     return extracted_data
 
 expected_data = {
-'chr1:1000-1046': ([71, 75],
+'chr1:1000-1046': ([71, 71],
                     [],
-                    ['TTTA-(TTTC)9-(TTTA)7-TTT','(CTT)2-TA-(TTTC)8-(TTTA)8-TTT'],
+                    ['TTTA-(TTTC)8-(TTTA)8-TTT', 'TTTA-(TTTC)9-(TTTA)7-TTT'],
                     []),  # TTAT
 'chr10:1000-1021': ([21, 13],
-                    [],
-                    ['(GGCT)5-G', 'CA-(CTGG)2-CTG'], 
-                    []),  # GGA
+                    [0.92],
+                    ['(GGCT)5-G', 'C-(GCTG)3'],
+                    ['7']),  # GGA
 'chr16:1000-1025': ([25, 25],
                     [],
                     ['TA-(GATG)5-GAT','(TGGA)6-T'],
@@ -106,10 +109,10 @@ def assert_vcf_fields(vcf_file, expected_data):
         assert sorted(extracted_meth) == sorted(expected_meth), f"Meth mismatch for {locus_key}: expected {expected_meth}, got {extracted_meth}"
         assert sorted(extracted_meth_tag) == sorted(expected_meth_tag), f"Meth_tag mismatch for {locus_key}: expected {expected_meth_tag}, got {extracted_meth_tag}"
         
-def test_complete_pipeline(tmp_path):
-
- 
-    test_dir = Path(__file__).parent.parent / "tests/test_data"
+@pytest.fixture(scope="module")
+def pipeline_vcf(tmp_path_factory):
+    root = Path(__file__).resolve().parent.parent
+    test_dir = root / "tests/test_data"
 
     # Input BAM file
     input_bam = test_dir / "test_reads.bam"
@@ -117,18 +120,19 @@ def test_complete_pipeline(tmp_path):
     input_fasta = test_dir / "test_ref.fa"
 
     # Temporary output file
-    output_vcf = tmp_path / "tmp_test_output.vcf"
+    output_vcf = tmp_path_factory.mktemp("complete_pipeline") / "output.vcf"
     
     # Execute the complete tool
     result = subprocess.run(
         [
             sys.executable,
-            str(Path(__file__).resolve().parent.parent / "ATARVA" / "core.py"),
+            "-m", "ATARVA.core",
             "genotype",
             "-b", str(input_bam), "-r", str(input_bed),
             "-f", str(input_fasta), "-o", str(output_vcf),
             "--decompose", "--methviz", "--karyotype", "XY"
         ],
+        cwd=root,
         capture_output=True,
         text=True
     )
@@ -143,5 +147,27 @@ def test_complete_pipeline(tmp_path):
     assert output_vcf.exists(), "Output VCF was not generated"
     assert output_vcf.stat().st_size > 0, "Output VCF is empty"
 
-    # Validate extracted VCF fields
-    assert_vcf_fields(output_vcf, expected_data)
+    return output_vcf
+
+
+def test_complete_pipeline(pipeline_vcf):
+    assert_vcf_fields(pipeline_vcf, expected_data)
+
+
+def test_vcf_header_matches_records(pipeline_vcf):
+    with pysam.VariantFile(str(pipeline_vcf)) as vcf:
+        for key in ("AL", "CN", "LPM", "LPS", "OL"):
+            assert vcf.header.formats[key].number == "."
+        assert vcf.header.formats["SN"].number == 1
+        for key in ("LPS", "SQ", "FV", "PS"):
+            assert vcf.header.formats[key].type == "Integer"
+
+        records = {record.chrom: record for record in vcf}
+        assert len(records["chrX"].samples[0]["AL"]) == 1
+        assert "None" not in records["chr20"].samples[0]["AR"]
+        assert records["chr9"].alts is None
+        assert "AC" not in records["chr9"].info
+        for record in records.values():
+            sample = record.samples[0]
+            if sample["SQ"] and sample["SQ"] != (None,):
+                assert sample["SN"] == len(sample["SQ"])

@@ -1,6 +1,7 @@
 # ATaRVa - a tandem repeat genotyper
-![Badge-PyPI](https://img.shields.io/badge/PyPI-v0.9.5-brightgreen)
-![Badge-License](https://img.shields.io/badge/License-MIT-blue)
+
+[![Git](https://img.shields.io/badge/Git-F05032?logo=git&logoColor=white)](https://git-scm.com/)
+[![Version](https://img.shields.io/github/v/release/dashnowlab/ATaRVa)](https://github.com/dashnowlab/ATaRVa/releases)
 
 <p align=center>
   <img src="lib/ATaRVa_logo.png" alt="Logo of ATaRVa" width="200"/>
@@ -53,6 +54,10 @@ $ deactivate
 Both of the methods add a console command `atarva`, which can be executed from any directory
 
 Use Python **3.10–3.12**, matching the package's supported Python range.
+
+The bundled Smith–Waterman libraries support glibc-based Linux on x86-64
+and macOS 26 or later on Apple Silicon. The Docker image installs a native
+Linux library and can also be built on ARM64.
 
 ### Docker installation
 Build from the repository root, containing `Dockerfile`, `pyproject.toml`, and
@@ -108,7 +113,7 @@ All scripts used for analysis are provided in [ATaRVa_Manuscript](https://github
 If you find ATaRVa useful for your research, please cite it as follows:
 
 ATaRVa: Analysis of Tandem Repeat Variation from Long Read Sequencing data  
-_Abishek Kumar Sivakumar, Anukrati Sharma, Sriram Sudarsanam, Sai Siddharth Krishnavajjhala, Harriet Dashnow, Akshay Kumar Avvaru, Divya Tej Sowpati_<br>
+_Abishek Kumar Sivakumar, Anukrati Sharma, Sriram Sudarsanam, Sai Siddharth Krishnavajjhala, Akshay Kumar Avvaru, Harriet Dashnow, Divya Tej Sowpati_<br>
 _BioRxiv_, **doi:** https://doi.org/10.1101/2025.05.13.653434
 
 ## Contact

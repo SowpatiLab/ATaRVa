@@ -11,11 +11,11 @@ for consensus calculations. `--threads` controls worker processes.
 ## Input requirements
 
 - `-i` / `--vcfs` requires one or more bgzipped, tabix-indexed VCF paths, with
-  distinct sample names. FORMAT layouts may differ between records. A text file of paths is
-  not accepted as a VCF input.
+  one sample per VCF and distinct sample names. Pass the VCF paths directly.
+  FORMAT layouts may differ between records.
 - `-r` / `--regions` is the sorted, bgzipped, tabix-indexed repeat catalog.
 - `-f` / `--fasta` is the matching indexed reference FASTA.
-- `-o` / `--out` is required. There is no default output filename.
+- `-o` / `--out` requires an output path in an existing directory.
 
 The catalog defines merge ranges and supplies missing loci; it is not a
 strict whitelist of every VCF record within those ranges. Use inputs from
@@ -55,8 +55,8 @@ Required arguments:
 
 Optional arguments:
   --contigs CONTIGS [CONTIGS ...]
-                        contigs to merge [default: contigs present in input
-                        VCF indexes]
+                        contigs to merge, e.g. chr1 chr12 [default: contigs
+                        present in input VCF indexes]
   --format-keys <STR> [<STR> ...]
                         FORMAT keys to keep in output. GT is by default part
                         of the output. (default:
@@ -72,17 +72,19 @@ Optional arguments:
                         number of worker processes [default: 1]
 ```
 
-Output is BGZF-compressed VCF. If `-o` does not end in `gz`, `.gz` is appended;
-for example, `-o cohort.vcf` creates `cohort.vcf.gz` and its `.tbi` index.
+Output is BGZF-compressed and tabix-indexed. For example, `-o cohort.vcf`
+creates `cohort.vcf.gz` and `cohort.vcf.gz.tbi`.
 
 Without `--contigs`, contigs come from the input VCF indexes. `--gvcf` adds
-missing-genotype records for catalog loci absent from all inputs on those
+records with `FILTER=FAIL` for catalog loci absent from all inputs on those
 selected contigs. A sample without a record at a merged locus receives
-missing FORMAT values.
+`GT=./.` and `.` for the other selected FORMAT fields. Records with at least
+one input record use `FILTER=PASS`, regardless of the input FILTER values.
 
 By default, alternate alleles are merged by sequence. `--length-based`
-groups equal-length alleles and produces a consensus for each length,
-losing differences between the individual sequences.
+groups alleles by length, maps alleles of reference length to genotype
+index `0`, and produces one consensus sequence for each non-reference length.
+Both modes remap GT and recompute INFO `AN` and `AC` from the merged genotypes.
 
 ## Examples
 
@@ -103,6 +105,10 @@ atarva merge -i file1.vcf.gz file2.vcf.gz -r regions.bed.gz -f ref.fa -o cohort.
 `--contigs chr1 chr2` selects contigs. `--format-keys GT DP` selects output
 fields; GT is always included first. Both options also accept comma-separated
 values, such as `--contigs chr1,chr2 --format-keys GT,DP`.
+
+The output takes FORMAT definitions from the first input VCF's header. To
+keep debug histograms, put a debug-enabled VCF first and explicitly include
+`RAL` and `RAF` in `--format-keys` along with the other fields you want.
 
 Contigs missing from every input VCF index are not processed by default,
 including with `--gvcf`. Select them explicitly with `--contigs` to include
