@@ -1,6 +1,6 @@
 [build-system]
-requires = ["setuptools", "wheel"]
-build-backend = "setuptools.build_meta"
+requires = ["scikit-build-core>=1.1.2,<2"]
+build-backend = "scikit_build_core.build"
 
 [project]
 name = "ATaRVa"
@@ -8,6 +8,7 @@ version = "0.10.0"
 description = "Analysis of Tandem Repeats Variations"
 readme = "README.md"
 license = "MIT"
+license-files = ["LICENSE", "LICENSE-SSW"]
 authors = [
     { name = "Divya Tej Sowpati", email = "tej@ccmb.res.in" }
 ]
@@ -39,6 +40,8 @@ dependencies = [
 classifiers = [
     'Development Status :: 4 - Beta',
     'Programming Language :: Python :: 3.10',
+    'Programming Language :: Python :: 3.11',
+    'Programming Language :: Python :: 3.12',
     'Intended Audience :: Science/Research',
     'Topic :: Scientific/Engineering :: Bio-Informatics',
 ]
@@ -47,11 +50,27 @@ requires-python = ">=3.10,<3.13"
 [project.urls]
 Repository = "https://github.com/sowpatilab/ATaRVa.git"
 
-[tool.setuptools]
-packages = ["ATARVA"]
-
-[tool.setuptools.package-data]
-ATARVA = ["*.so"]
-
 [project.scripts]
 atarva = "ATARVA.core:main"
+
+[tool.scikit-build]
+cmake.version = "" # Disable CMakeLists.txt version discovery for the bundled binaries.
+wheel.packages = ["ATARVA"]
+wheel.cmake = false
+# ctypes loads the bundled native libraries without using the Python C ABI.
+wheel.platlib = true
+wheel.py-api = "py3"
+sdist.inclusion-mode = "explicit"
+sdist.include = ["/ATARVA/*.py", "/ATARVA/*.so", "/pyproject.toml", "/README.md", "/LICENSE", "/LICENSE-SSW"]
+
+[[tool.scikit-build.overrides]]
+if.platform-system = "darwin"
+if.platform-machine = "arm64"
+# The bundled Mach-O library has a minimum deployment target of macOS 26.
+wheel.tags = ["py3-none-macosx_26_0_arm64"]
+
+[[tool.scikit-build.overrides]]
+if.platform-system = "linux"
+if.platform-machine = "x86_64"
+# auditwheel verified the bundled ELF library against the manylinux 2.17 policy.
+wheel.tags = ["py3-none-manylinux_2_17_x86_64"]
