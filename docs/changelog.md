@@ -1,5 +1,10 @@
 ## Changelog
 
+### Unreleased
+
+* Reduced peak memory during parallel genotyping by running large consensus alignments and realignments one at a time across workers. Large abPOA jobs use temporary aligners so workers can release their alignment buffers after each job.
+* Fixed a native SSW query-profile memory leak and added a Parasail fallback when traceback buffer sizing or alignment scores could exceed SSW's integer limits.
+
 ### v0.10.0
 
 #### Genotyping and phasing

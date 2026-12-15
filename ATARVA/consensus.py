@@ -8,8 +8,11 @@ import pyabpoa    as pa
 import statistics as stats
 import numpy      as np
 
+from ATARVA.alignment_memory import large_alignment
+
 MAX_POA_LEN   = 7000    # POA memory grows ~quadratically with length; tune on your data
-MAX_POA_READS = 50
+# Upper bound on sequence-by-graph cells for aligners kept in the worker cache.
+MAX_CACHED_POA_CELLS = 8_000_000
 
 def seq_organiser(seqs):
     """
@@ -98,6 +101,7 @@ def consensus_seq_poa(seqs, amplicon, poa_aligner):
 
     param seqs: list of sequences to build consensus from
     param amplicon: boolean indicating if the sequences are from an amplicon
+    param poa_aligner: worker cache of aligners keyed by consensus algorithm
     return: consensus sequence
     """
 
@@ -124,5 +128,15 @@ def consensus_seq_poa(seqs, amplicon, poa_aligner):
         return ''.join(Counter(bases).most_common(1)[0][0] for bases in zip(*fseqs))
 
     sorted_seqs = seq_organiser(seqs) if not amplicon else seq_alter_median(seqs)
-    result = poa_aligner[cons_algrm].msa(sorted_seqs, out_cons=True, out_msa=False)
-    return result.cons_seq[0]
+    # Graph nodes are bounded by the total length of the input sequences.
+    # abPOA retains its largest alignment buffer for the life of the aligner.
+    if max_len * sum(seq_lens) >= MAX_CACHED_POA_CELLS:
+        with large_alignment():
+            return pa.msa_aligner(cons_algrm=cons_algrm).msa(
+                sorted_seqs, out_cons=True, out_msa=False
+            ).cons_seq[0]
+
+    aligner = poa_aligner.get(cons_algrm)
+    if aligner is None:
+        aligner = poa_aligner[cons_algrm] = pa.msa_aligner(cons_algrm=cons_algrm)
+    return aligner.msa(sorted_seqs, out_cons=True, out_msa=False).cons_seq[0]

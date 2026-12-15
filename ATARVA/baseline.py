@@ -1,5 +1,4 @@
 import numpy    as np
-import pyabpoa  as pa
 import pysam
 import sys, os, logging
 
@@ -8,6 +7,7 @@ from tqdm import tqdm
 from sortedcontainers import SortedList
 from collections import defaultdict
 
+from ATARVA.alignment_memory  import set_worker_alignment_lock
 from ATARVA.decompose         import motif_decomposition, longest_pure_repeat
 from ATARVA.structures        import ReadLocusInfo, LocusInfo, ReadInfo, LocusVariation, ExtendedRead
 from ATARVA.vcf_writer        import vcf_writer, write_homozygous_call, write_heterozygous_call, write_fail_call
@@ -41,7 +41,7 @@ PROGRESS_BATCH   = 25        # loci per update of the shared progress counter (m
 _shared_progress = None      # multiprocessing.Value set in each worker by init_shared_progress
 
 
-def init_shared_progress(counter):
+def init_shared_progress(counter, alignment_lock=None):
     """
     Worker-pool initializer: keep the parent's shared locus counter for progress reporting.
 
@@ -49,6 +49,7 @@ def init_shared_progress(counter):
     """
     global _shared_progress
     _shared_progress = counter
+    set_worker_alignment_lock(alignment_lock)
 
 
 def _hidden_path(out_file):
@@ -136,7 +137,7 @@ class Cooper:
         self.region_itr     = None
         self.next_locus_key = None
         self.genotyped_loci = {}
-        self.poa_aligner  = {'MF': pa.msa_aligner(cons_algrm='MF'), 'HB': pa.msa_aligner(cons_algrm='HB')}  # lazy initialisation of POA aligners
+        self.poa_aligner    = {}
 
         self.outhandle = open(self.outfile, 'w')
 

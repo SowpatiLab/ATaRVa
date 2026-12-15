@@ -127,19 +127,15 @@ def align_one(ssw, qProfile, rNum, nRLen, nOpen, nExt, nFlag, nMaskLen):
     :param  nMaskLen   mask length
     """
     res = ssw.ssw_align(qProfile, rNum, ct.c_int32(nRLen), nOpen, nExt, nFlag, 0, 0, nMaskLen)
-
-    nScore = res.contents.nScore
-    nScore2 = res.contents.nScore2
-    nRefBeg = res.contents.nRefBeg
-    nRefEnd = res.contents.nRefEnd
-    nQryBeg = res.contents.nQryBeg
-    nQryEnd = res.contents.nQryEnd
-    nRefEnd2 = res.contents.nRefEnd2
-    lCigar = [res.contents.sCigar[idx] for idx in range(res.contents.nCigarLen)]
-    nCigarLen = res.contents.nCigarLen
-    ssw.align_destroy(res)
-
-    return (nScore, nScore2, nRefBeg, nRefEnd, nQryBeg, nQryEnd, nRefEnd2, nCigarLen, lCigar)
+    if not res:
+        raise MemoryError('SSW did not return an alignment result')
+    try:
+        result = res.contents
+        cigar = [result.sCigar[idx] for idx in range(result.nCigarLen)]
+        return (result.nScore, result.nScore2, result.nRefBeg, result.nRefEnd, result.nQryBeg,
+                result.nQryEnd, result.nRefEnd2, result.nCigarLen, cigar)
+    finally:
+        ssw.align_destroy(res)
 
 
 def buildPath(q, r, nQryBeg, nRefBeg, lCigar):

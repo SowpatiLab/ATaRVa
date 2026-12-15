@@ -345,6 +345,7 @@ def genotype_run(args) -> None:
             errors      = []
 
             progress    = mp.Value('q', 0)               # loci finished across all workers (shared counter)
+            alignment_lock = mp.Lock()
 
             with tqdm(total=total_loci, desc='Processing', ascii='_>', ncols=75,
                       bar_format='{l_bar}{bar}{n_fmt}/{total_fmt}') as pbar:
@@ -360,7 +361,7 @@ def genotype_run(args) -> None:
                     print(f'Worker failed: {e}', file=sys.stderr)
 
                 with ProcessPoolExecutor(max_workers=args.threads, initializer=init_shared_progress,
-                                         initargs=(progress,)) as ex:
+                                         initargs=(progress, alignment_lock)) as ex:
                     futures = {
                         ex.submit(worker_init, bam_file, fetcher[i], args, out_file, sample_idx, i): i
                         for i in range(args.threads)
