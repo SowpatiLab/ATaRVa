@@ -1,36 +1,8 @@
 import parasail
 import edlib
-import ahocorasick
 
 from ATARVA.realignment import stripSW, Inputs
 from ATARVA.validation_tests import validate_cs_cigar, validate_md_tag
-
-
-def build_kmer_automaton(seq: str, k: int = 10):
-    """
-    Build an Aho-Corasick automaton for fast k-mer matching in a sequence.
-
-    :param seq: input sequence
-    :param k:   length of k-mers to build the automaton
-    :return:    Aho-Corasick automaton
-    """
-
-    A = ahocorasick.Automaton()
-    for i in range(len(seq) - k + 1):
-        A.add_word(seq[i:i + k], (i, seq[i:i + k]))
-    A.make_automaton()
-    return A
-
-
-def has_kmer_match(automaton, Y: str) -> bool:
-    """
-    Fast existence check — O(|Y|).
-
-    :param automaton: Aho-Corasick automaton
-    :param Y:         query sequence
-    :return:          True if any k-mer from Y is found in the automaton, False otherwise
-    """
-    return any(automaton.iter(Y))
 
 
 def generate_cs_tag(query_seq, ref_seq, cigar):
@@ -783,11 +755,6 @@ def check_flank(cooper, read, locus_start, locus_end, up_softclip, down_softclip
         upstream     = cooper.ref.fetch(read.chrom, locus_start - NONREP_FLANK, locus_start)
         softclip_seq = read.query_sequence[:up_softclip]
 
-        # checks if there a 10-mer match between the flank and the softclip and then proceeds to align
-        # automaton  = build_kmer_automaton(upstream)
-        # kmer_match = has_kmer_match(automaton, softclip_seq)
-        # if not kmer_match: return None
-
         alignment_score, _align_score, target_begin, target_end, query_begin, query_end, sCigar = stripSW(Inputs(softclip_seq, upstream), False)
         query_length = query_end - query_begin + 1
         matches, _   = cigar_stats(sCigar, False)
@@ -819,11 +786,6 @@ def check_flank(cooper, read, locus_start, locus_end, up_softclip, down_softclip
     if locus_end + MINFLANK > read.ref_end and down_softclip > MINFLANK:
         downstream     = cooper.ref.fetch(read.chrom, locus_end, locus_end + NONREP_FLANK)
         softclip_seq   = read.query_sequence[-down_softclip:]
-
-        # checks if there a 10-mer match between the flank and the softclip and then proceeds to align
-        # automaton  = build_kmer_automaton(downstream)
-        # kmer_match = has_kmer_match(automaton, softclip_seq)
-        # if not kmer_match: return None
 
         alignment_score, _align_score, target_begin, target_end, query_begin, query_end, sCigar = stripSW(Inputs(softclip_seq, downstream), False)
         query_length = query_end - query_begin + 1
