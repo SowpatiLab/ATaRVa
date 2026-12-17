@@ -269,50 +269,37 @@ def window_scan(shift_list, motif_size, sequence, sequential_decomp, sequential_
 
 
 def shift_decomp(seq, motif_size, motif, boundary, state):
-    decomposed_parts = []
-    count = 1  
-
+    parts = []
     primary_motif, _ = get_most_frequent_motif(seq, motif_size, motif)
-
     positions = kmp_search_non_overlapping(seq, primary_motif)
-
     if not positions:
         return [seq], boundary
 
-
-    seq = seq[positions[0] : positions[-1]+motif_size]
+    prefix = seq[:positions[0]]                                 
+    suffix = seq[positions[-1] + len(primary_motif):]
 
     if state:
         b1 = boundary[0]
-        boundary = [b1+positions[0], b1+positions[-1]+motif_size]
+        boundary = [b1 + positions[0], b1 + positions[-1] + len(primary_motif)]
+    elif prefix:
+        parts.append(prefix)
 
-
+    count = 1
     for i in range(1, len(positions)):
-        if positions[i] == positions[i - 1] + len(primary_motif):
+        if positions[i] == positions[i-1] + len(primary_motif):
             count += 1
         else:
-            if count > 1:
-                decomposed_parts.append(f"({primary_motif}){count}")
-            else:
-                decomposed_parts.append(primary_motif)
-            interspersed = seq[positions[i - 1] + len(primary_motif):positions[i]]
-            if interspersed:
-                primary_motif, secondary_motif = get_most_frequent_motif(seq, motif_size, '')
-                secondary_decomp, boundary = shift_decomp(interspersed, motif_size, '', boundary, False)
-                if secondary_decomp:
-                    decomposed_parts.extend(secondary_decomp)
-
+            parts.append(f"({primary_motif}){count}" if count > 1 else primary_motif)
+            gap = seq[positions[i-1] + len(primary_motif): positions[i]]
+            if gap:
+                sub, boundary = shift_decomp(gap, motif_size, '', boundary, False)
+                parts.extend(sub)
             count = 1
 
-    if count > 1:
-        decomposed_parts.append(f"({primary_motif}){count}")
-    else:
-        decomposed_parts.append(primary_motif)
-    last_motif_end = positions[-1] + len(primary_motif)
-    leftover_sequence = seq[last_motif_end:]
-    if leftover_sequence:
-        decomposed_parts.append(leftover_sequence)
-    return decomposed_parts, boundary
+    parts.append(f"({primary_motif}){count}" if count > 1 else primary_motif)
+    if not state and suffix:
+        parts.append(suffix)
+    return parts, boundary
 
 def decomposer(tuple_bound, sequence, best_shift, sequential_decomp, sequential_part, shift_list, overall_boundary):
     processed_seq, tuple_bound = shift_decomp(sequence[tuple_bound[0]:tuple_bound[1]], best_shift, '', tuple_bound, True)
