@@ -66,6 +66,8 @@ def genotype_parser(subparsers):
     opt.add_argument('--snp-qual',       metavar='<INT>',   type=int,   default=20,   help='min base quality at SNP position [default: 20]')
     opt.add_argument('--phased-frac',    metavar='<FLOAT>', type=float, default=0.6,  help='min fraction  of total spanning reads that are phased [default: 0.6]')
     opt.add_argument('--cluster-frac',   metavar='<FLOAT>', type=float, default=0.2,  help='minimum fraction of spanning reads supporting each cluster [default: 0.2]')
+    opt.add_argument('--hp-stutter-frac', metavar='<FLOAT>', type=float, default=0.30, help='homopolymers, length-based calls: a second allele 1 bp from the main one needs at least this fraction of the clustered reads, else it is treated as stutter (0 = off) [default: 0.30]')
+    opt.add_argument('--stutter-frac',   metavar='<FLOAT>', type=float, default=0.25, help='other motifs, length-based calls: a second allele 1 bp or one repeat unit from the main one needs at least this fraction of the clustered reads, else it is treated as stutter (0 = off) [default: 0.25]')
     opt.add_argument('--haplotag',       metavar='<STR>',               default=None, help='haplotag for phasing e.g. HP [default: None]')
 
     # Methylation

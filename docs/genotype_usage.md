@@ -39,7 +39,8 @@ usage: atarva genotype [-h] -f <FILE> -b <FILE> [<FILE> ...] -r <FILE>
                        [--min-reads <INT>] [--max-reads <INT>] [--flank <INT>]
                        [--use-softclip] [--snp-dist <INT>] [--snp-count <INT>]
                        [--snp-qual <INT>] [--phased-frac <FLOAT>]
-                       [--cluster-frac <FLOAT>] [--haplotag <STR>]
+                       [--cluster-frac <FLOAT>] [--hp-stutter-frac <FLOAT>]
+                       [--stutter-frac <FLOAT>] [--haplotag <STR>]
                        [--meth-prob <FLOAT>] [--methviz] [--decompose]
                        [--amplicon] [-t <INT>] [-log] [--detailed] [--strict]
                        [--gvcf] [-v]
@@ -179,6 +180,16 @@ Optional arguments:
   --cluster-frac <FLOAT>
                         minimum fraction of spanning reads supporting each
                         cluster [default: 0.2]
+  --hp-stutter-frac <FLOAT>
+                        homopolymers, length-based calls: a second allele 1 bp
+                        from the main one needs at least this fraction of the
+                        clustered reads, else it is treated as stutter (0 =
+                        off) [default: 0.30]
+  --stutter-frac <FLOAT>
+                        other motifs, length-based calls: a second allele 1 bp
+                        or one repeat unit from the main one needs at least
+                        this fraction of the clustered reads, else it is
+                        treated as stutter (0 = off) [default: 0.25]
   --haplotag <STR>      haplotag for phasing e.g. HP [default: None]
   --meth-prob <FLOAT>   min methylation probability [default: 0.5]
   --methviz             write methylation-encoded sequence to VCF [default:
@@ -280,6 +291,16 @@ Minimum combined fraction of supporting reads assigned to the two phased cluster
 **Expects**: *FLOAT*<br>
 **Default**: *0.2*<br>
 Minimum fraction of spanning reads supporting each cluster when validating SNP/HDBSCAN clustering. The parser default is 0.2 in both modes. KDE applies separate internal cutoffs, including a 0.15 cluster fraction; it does not use this option for every cutoff.
+
+### `--hp-stutter-frac`
+**Expects**: *FLOAT*<br>
+**Default**: *0.30*<br>
+Applies to homopolymer loci genotyped by allele length (no SNP phasing). When the two length clusters' most frequent lengths differ by 1 bp and the smaller cluster holds less than this fraction of the clustered reads, the smaller cluster is treated as stutter and the locus is called homozygous for the larger cluster. Clusters below `--cluster-frac` are already treated this way, so values at or below it have no effect. `0` turns the rule off.
+
+### `--stutter-frac`
+**Expects**: *FLOAT*<br>
+**Default**: *0.25*<br>
+Same rule as `--hp-stutter-frac` for all other motifs: applies when the two clusters' most frequent lengths differ by 1 bp or by one repeat unit. `0` turns the rule off.
 
 ### `--haplotag`
 **Expects**: *STRING*<br>
