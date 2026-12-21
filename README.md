@@ -56,8 +56,10 @@ Both of the methods add a console command `atarva`, which can be executed from a
 
 Use Python **3.10–3.12**, matching the package's supported Python range.
 
-The bundled Smith–Waterman libraries support glibc-based Linux on x86-64
-and macOS 26 or later on Apple Silicon. The Docker image installs a native
+The bundled Smith–Waterman library targets macOS 10.13 or later on Intel and
+macOS 11 or later on Apple Silicon. Python and its dependencies may require a
+newer macOS version. 
+
 Linux library and can also be built on ARM64.
 
 ### Docker installation
