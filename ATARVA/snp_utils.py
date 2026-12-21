@@ -29,6 +29,7 @@ def haplocluster_reads(cooper, locus_key, snp_dist):
 
     relevant_snp_data = {}
     alt_snp_cov = {}
+    pos_depth   = {}    # reads with a called allele + reads with a low-quality (unknown) ALT: used by the coverage gates
     for pos in relevant_snps:
         qual_check = False
         snp_data = cooper.cooper_snp_data[pos]
@@ -61,20 +62,20 @@ def haplocluster_reads(cooper, locus_key, snp_dist):
         if len(ref_reads) > 0:
             relevant_snp_data[pos]['alleles']['r'] = ref_reads
             relevant_snp_data[pos]['cov']         += len(ref_reads)
+        pos_depth[pos] = relevant_snp_data[pos]['cov'] + len(snp_data.unknown.intersection(locus_reads))
 
-    del_positions = list(filter(lambda x: relevant_snp_data[x]['cov'] < 5, relevant_snp_data.keys()))
+    del_positions = list(filter(lambda x: pos_depth[x] < 5, relevant_snp_data.keys()))
 
     for pos in del_positions:
         del relevant_snp_data[pos]
-    ordered_snp_on_cov = sorted(relevant_snp_data.keys(), key = lambda item : relevant_snp_data[item]['cov'] + alt_snp_cov[item], reverse = True)
+    ordered_snp_on_cov = sorted(relevant_snp_data.keys(), key = lambda item : pos_depth[item] + alt_snp_cov[item], reverse = True)
 
     sig_snp_data    = {}
     ordered_sig_snps = []
 
     for pos in ordered_snp_on_cov:
         snp_data  = relevant_snp_data[pos]
-        pos_cov   = snp_data['cov']
-        if pos_cov < 0.6 * locus_cov: break
+        if pos_depth[pos] < 0.6 * locus_cov: break
         ordered_sig_snps.append(pos)
         sig_snp_data[pos] = { 'cov': snp_data['cov'], 'alleles': snp_data['alleles'], 'qual': snp_data['qual'] }
 
@@ -90,7 +91,7 @@ def haplocluster_reads(cooper, locus_key, snp_dist):
             for pos in ordered_snp_on_cov:
                 snp_data  = relevant_snp_data[pos]
                 pos_cov   = snp_data['cov']
-                if pos_cov < 0.6 * locus_cov: break
+                if pos_depth[pos] < 0.6 * locus_cov: break
 
                 # count alleles where read fraction is within threshold bounds
                 balanced_alleles = sum(

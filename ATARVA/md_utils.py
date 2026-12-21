@@ -103,6 +103,8 @@ def update_snps(cooper_snp_data, cooper_sorted_snps, cooper_loci_keys, cooper_lo
                 cooper_snp_data[rpos].sub[sub_char].add(read.index)
 
             else: cooper_snp_data[rpos].sub[sub_char] = {read.index}
+    elif not is_haploid:
+        cooper_read_data[read.index].lowq_snps.add(rpos)       # low-quality ALT: unknown, not REF
 
 
 def update_multiple_snps(cooper_snp_data, cooper_sorted_snps, cooper_read_data, cooper_prev_reads,
@@ -151,6 +153,7 @@ def update_multiple_snps(cooper_snp_data, cooper_sorted_snps, cooper_read_data, 
 
         sub_qval = quals[qpos]
         if sub_qval < snp_qual_cutoff:
+            rd.lowq_snps.add(rpos)                              # low-quality ALT: unknown, not REF
             continue
 
         sub_char = seq[qpos]

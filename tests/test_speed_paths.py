@@ -61,7 +61,7 @@ READS = list(range(10))
 
 
 def snp(alt_reads, ref_reads, qual=30, cov=None):
-    return SimpleNamespace(sub={"A": set(alt_reads)}, ref=set(ref_reads),
+    return SimpleNamespace(sub={"A": set(alt_reads)}, ref=set(ref_reads), unknown=set(),
                            qual={r: qual for r in READS},
                            cov=len(alt_reads) + len(ref_reads) if cov is None else cov)
 
