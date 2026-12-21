@@ -240,20 +240,6 @@ def assign_hap_category(locus_data):
         locus_data.hap_category = 3 # phased based on haplotag
         return
 
-    # read_aseqs = [aseq[0] for aseq in locus_data.read_aseqs.values()]
-    # locus_data.phase_mode = None
-    # seq_counter = {}
-    # for aseq in read_aseqs:
-    #     try: seq_counter[aseq] += 1
-    #     except KeyError: seq_counter[aseq] = 1
-    # filtered_seqs = {seq: count for seq, count in seq_counter.items() if count > 1}
-    # max_freq = max(filtered_seqs.values()) if filtered_seqs else 0
-    # if len(filtered_seqs) == 1 or max_freq / locus_data.depth >= 0.75:
-    # if max_freq / locus_data.depth >= 0.9:
-    # if len(seq_counter) == 1:
-    #     locus_data.hap_category    = 1 # homozygous
-    #     return
-
     locus_data.hap_category = 2 # ambiguous
 
 
@@ -347,15 +333,16 @@ def process_locus(cooper, locus_key):
 
     if cooper.args.haplotag and (len(set(locus_data.read_haplotag_ps.values())) == 1 and None not in set(locus_data.read_haplotag_ps.values())):
         hap1, hap2 = [], []
-        for read_idx in read_indices:
-            tag = locus_data.read_haplotags[read_idx]
-            if tag == 1: hap1.append(read_idx)
-            if tag == 2: hap2.append(read_idx)
-        locus_data.hap_read_sets        = (hap1, hap2)
-        locus_data.hap_alen_sets = ([locus_data.read_alens[ridx][0] for ridx in hap1], [locus_data.read_alens[ridx][0] for ridx in hap2])
-        # haplotyped successfully if there are reads in both haplogroups
-        locus_data.is_phased  = all(locus_data.hap_read_sets)
-        locus_data.phase_mode = 'haplotag' if locus_data.is_phased else None
+        if not cooper.haploid:
+            for read_idx in read_indices:
+                tag = locus_data.read_haplotags[read_idx]
+                if tag == 1: hap1.append(read_idx)
+                if tag == 2: hap2.append(read_idx)
+            locus_data.hap_read_sets        = (hap1, hap2)
+            locus_data.hap_alen_sets = ([locus_data.read_alens[ridx][0] for ridx in hap1], [locus_data.read_alens[ridx][0] for ridx in hap2])
+            # haplotyped successfully if there are reads in both haplogroups
+            locus_data.is_phased  = all(locus_data.hap_read_sets)
+            locus_data.phase_mode = 'haplotag' if locus_data.is_phased else None
 
     assign_hap_category(locus_data)
 

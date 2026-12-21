@@ -72,6 +72,7 @@ def _assign_genotype(cooper, locus_key, locus_data, c1_idx, c2_idx, c1_lengths,
             return
 
         homozygous_call(cooper, locus_key)
+        locus_data.is_genotyped = True
         return
 
     # ── diploid ───────────────────────────────────────────────────────
