@@ -53,7 +53,7 @@ def record_ref_snps(cooper, new_reads, locus_start, locus_end):
     :return: None (updates the cooper.cooper_snp_data in place)
     """
 
-    snp_dist  = cooper.args.snp_dist
+    snp_dist  = max(cooper.args.snp_dist, cooper.args.snp_dist_max)   # widest window phasing may use
     snp_start = locus_start - snp_dist
     snp_end   = locus_end + snp_dist
 

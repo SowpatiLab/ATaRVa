@@ -1,12 +1,13 @@
 import numpy as np
 from bisect import bisect_left, bisect_right
 
-def haplocluster_reads(cooper, locus_key):
+def haplocluster_reads(cooper, locus_key, snp_dist):
     """
     cluster reads into haplotypes using SNP allele information.
 
     :param cooper:      cooper object
     :param locus_key:   locus key
+    :param snp_dist:    max distance of a phasing SNP from the locus
     :return:            minimum SNP position used for clustering, or -1 if clustering fails
     """
 
@@ -21,8 +22,8 @@ def haplocluster_reads(cooper, locus_key):
         relevant_snps |= (cooper.cooper_read_data[rindex].snps)
     relevant_snps = sorted(relevant_snps)
     # window (start - snp_dist, end + snp_dist), bounds excluded
-    lo = bisect_right(relevant_snps, locus.start - cooper.args.snp_dist)
-    hi = bisect_left(relevant_snps, locus.end + cooper.args.snp_dist)
+    lo = bisect_right(relevant_snps, locus.start - snp_dist)
+    hi = bisect_left(relevant_snps, locus.end + snp_dist)
     snp_info = cooper.cooper_snp_data
     relevant_snps = [x for x in relevant_snps[lo:hi] if x in snp_info and snp_info[x].cov >= 3]
 

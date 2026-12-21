@@ -101,7 +101,7 @@ def test_haplocluster_snp_selection(monkeypatch):
 
     monkeypatch.setattr(snp_utils, "qvalue_phasing", capture("qvalue"))
     monkeypatch.setattr(snp_utils, "merge_snpreadsets", capture("merge"))
-    assert snp_utils.haplocluster_reads(make_cooper(), "L") == 123
+    assert snp_utils.haplocluster_reads(make_cooper(), "L", DIST) == 123
 
     kept = [10_090, START - DIST + 1, END + DIST - 1]      # sorted by cov + max ALT cov (10+6, 10+5, 10+4)
     alleles = {

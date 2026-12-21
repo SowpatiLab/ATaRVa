@@ -37,7 +37,8 @@ usage: atarva genotype [-h] -f <FILE> -b <FILE> [<FILE> ...] -r <FILE>
                        [--contigs CONTIGS [CONTIGS ...]]
                        [--karyotype <STR> [<STR> ...]] [--map-qual <INT>]
                        [--min-reads <INT>] [--max-reads <INT>] [--flank <INT>]
-                       [--use-softclip] [--snp-dist <INT>] [--snp-count <INT>]
+                       [--use-softclip] [--snp-dist <INT>]
+                       [--snp-dist-max <INT>] [--snp-count <INT>]
                        [--snp-qual <INT>] [--phased-frac <FLOAT>]
                        [--cluster-frac <FLOAT>] [--hp-stutter-frac <FLOAT>]
                        [--stutter-frac <FLOAT>] [--haplotag <STR>]
@@ -171,7 +172,11 @@ Optional arguments:
   --flank <INT>         flank length (bp) to search for insertions [default:
                         10]
   --use-softclip        use softclip information [default: False]
-  --snp-dist <INT>      max SNP distance from repeat [default: 3000]
+  --snp-dist <INT>      SNPs within this distance from the repeat are used for
+                        the first phasing attempt [default: 3000]
+  --snp-dist-max <INT>  if the first attempt fails, phasing is retried with
+                        SNPs within this wider distance (0 = no retry)
+                        [default: 8000]
   --snp-count <INT>     number of SNPs for phasing [default: 3]
   --snp-qual <INT>      min base quality at SNP position [default: 20]
   --phased-frac <FLOAT>
@@ -261,7 +266,12 @@ The number of bases beside the catalog interval to search for insertions that ma
 ### `--snp-dist`
 **Expects**: *INTEGER*<br>
 **Default**: *3000*<br>
-Maximum base pair (bp) distance from the flanks of the repeat locus to fetch SNPs from each read considered for phasing.
+Distance (bp) from the flanks of the repeat locus within which SNPs are used for the first phasing attempt. If the locus cannot be phased with these SNPs, phasing is retried with the wider `--snp-dist-max` window.
+
+### `--snp-dist-max`
+**Expects**: *INTEGER*<br>
+**Default**: *8000*<br>
+Distance (bp) from the flanks of the repeat locus for the second phasing attempt, used only when the first attempt with `--snp-dist` fails. Long reads often reach heterozygous SNPs beyond `--snp-dist`. A retry that splits a homopolymer into two alleles 1 bp apart is discarded (on SNP-phased reads such splits are mostly sequencing noise) and the locus is genotyped by allele length instead. `0`, or any value not larger than `--snp-dist`, disables the retry.
 
 ### `--snp-count`
 **Expects**: *INTEGER*<br>

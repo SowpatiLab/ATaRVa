@@ -61,7 +61,8 @@ def genotype_parser(subparsers):
     opt.add_argument('--use-softclip',   action='store_true', help='use softclip information [default: False]')
 
     # SNP phasing
-    opt.add_argument('--snp-dist',       metavar='<INT>',   type=int,   default=3000, help='max SNP distance from repeat [default: 3000]')
+    opt.add_argument('--snp-dist',       metavar='<INT>',   type=int,   default=3000, help='SNPs within this distance from the repeat are used for the first phasing attempt [default: 3000]')
+    opt.add_argument('--snp-dist-max',   metavar='<INT>',   type=int,   default=8000, help='if the first attempt fails, phasing is retried with SNPs within this wider distance (0 = no retry) [default: 8000]')
     opt.add_argument('--snp-count',      metavar='<INT>',   type=int,   default=3,    help='number of SNPs for phasing [default: 3]')
     opt.add_argument('--snp-qual',       metavar='<INT>',   type=int,   default=20,   help='min base quality at SNP position [default: 20]')
     opt.add_argument('--phased-frac',    metavar='<FLOAT>', type=float, default=0.6,  help='min fraction  of total spanning reads that are phased [default: 0.6]')
