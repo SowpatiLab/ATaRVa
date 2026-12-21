@@ -221,7 +221,7 @@ def calculate_methylation(cooper, read_indices, read_methylation, consensus_seq)
         return [None, None, None]
 
 
-def alt_sequence(read_alleles, hap_reads, amplicon, poa_aligner):
+def alt_sequence(read_alleles, hap_reads, amplicon, poa_aligner, *, locus_key=None, logger=None, read_names=None, allele_group='H1'):
     """
     generates alt sequence and reports characteristics
 
@@ -233,14 +233,19 @@ def alt_sequence(read_alleles, hap_reads, amplicon, poa_aligner):
 
     # wouldn't most of the reads say deleted and only one read has some sequence ???
     ALT = ''
-    seqs = [seq for seq in [read_alleles[read_id][0] for read_id in hap_reads] if seq!='']
-    if seqs:
+    alleles = [(read_id, read_alleles[read_id][0]) for read_id in hap_reads]
+    alleles = [(read_id, seq) for read_id, seq in alleles if seq != '']
+    if alleles:
         length_counter = {}
-        for seq in seqs:
+        for _, seq in alleles:
             try: length_counter[len(seq)] += 1
             except KeyError: length_counter[len(seq)] = 1
-        seqs = sorted(seqs, key=lambda x: (-length_counter[len(x)], len(x), x))  # sort by frequency of length then length
-        ALT = consensus_seq_poa(seqs, amplicon, poa_aligner)
+        alleles.sort(key=lambda allele: (-length_counter[len(allele[1])], len(allele[1]), allele[1]))
+        seqs  = [seq for _, seq in alleles]
+        names = [read_names[read_id] for read_id, _ in alleles] if logger is not None and read_names is not None else None
+        ALT = consensus_seq_poa(
+            seqs, amplicon, poa_aligner, locus_key=locus_key, logger=logger, read_names=names, allele_group=allele_group,
+        )
         allele_length = len(ALT)
     else:
         ALT = '<DEL>'
