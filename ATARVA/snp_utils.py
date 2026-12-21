@@ -51,7 +51,8 @@ def haplocluster_reads(cooper, locus_key):
         alt_snp_cov[pos] = max_coverage
 
         relevant_snp_data[pos] = { 'cov': 0, 'alleles': {}, 'qual': {} }
-        for alt in passed_alts:
+        # The read-set phaser seeds haplotype groups in allele insertion order.
+        for alt in sorted(passed_alts):
             alt_reads = snp_data.sub[alt].intersection(locus_reads)
             relevant_snp_data[pos]['cov']           += len(alt_reads)
             relevant_snp_data[pos]['alleles'][alt]   = alt_reads
