@@ -32,6 +32,7 @@ import pysam
 import numpy as np
 
 from ATARVA.baseline import PysamWarningCapture
+from ATARVA.readers import tabix_check
 
 END_RE       = re.compile(r"(?:^|;)END=(\d+)")
 START_RE     = re.compile(r"(?:^|;)START=(\d+)")
@@ -428,6 +429,7 @@ def run_merge(args):
                 contigs.append(c)
     if args.contigs:
         contigs = parse_list_option(args.contigs)
+    tabix_check(catalog, contigs)
     if len(set(samples)) != len(samples):
         sys.exit("Error: Duplicate sample names among inputs")
 
