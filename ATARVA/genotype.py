@@ -1,6 +1,8 @@
 import sys
 import os
+import shutil
 import timeit as ti
+from copy import copy
 from pathlib import Path
 import multiprocessing as mp
 from multiprocessing import Pool
@@ -12,6 +14,7 @@ import pysam
 from ATARVA.readers       import fasta_check, bam_check, tabix_check
 from ATARVA.version       import __version__
 from ATARVA.baseline      import Cooper, init_shared_progress
+from ATARVA.debug_log     import finish_debug_log
 from ATARVA.readers       import check_alnfile
 from ATARVA.vcf_writer    import set_info_mp_cutoff
 
@@ -26,6 +29,17 @@ DEFAULT_MAX_READS    = 100
 DEFAULT_AMPMAX_READS = 5000
 DEFAULT_FLANK        = 10
 PROGRESS_POLL        = 0.5   # seconds between progress-bar refreshes in multi-thread mode
+
+
+def is_y_contig(contig):
+    name = contig.casefold()
+    if name in {'y', 'chry'} or name.startswith(('chry_', 'y_')):
+        return True
+    # RefSeq and GenBank accessions for GRCh37/38 and T2T-Y.
+    accession, dot, version = name.partition('.')
+    return (accession in {'nc_000024', 'cm000686', 'nc_060948', 'cp086569'}
+            and (not dot or version.isdecimal()))
+
 
 def genotype_parser(subparsers):
     """Argument parser for the genotype sub-command of ATaRVa"""
@@ -51,7 +65,7 @@ def genotype_parser(subparsers):
     opt.add_argument('-o', '--vcf',      metavar='<FILE>', default='',    help='output VCF filename; with multiple samples, create a directory (use the filename stem if a suffix is given) [default: {input_bam_stem}.vcf in the working directory]')
     opt.add_argument('--aln-format',     metavar='<STR>',  default='bam', help='alignment format [bam | cram] [default: bam]; convert SAM to indexed BAM first')
     opt.add_argument('--contigs',        nargs='+',        help='contigs to genotype e.g. chr1 chr12 [default: all]')
-    opt.add_argument('--karyotype',      metavar='<STR>',  nargs='+', help='sample karyotypes e.g. XY XX [default: all XX]; use XY for haploid samples; the number of karyotypes and order must match the --bam order')
+    opt.add_argument('--karyotype',      metavar='<STR>',  nargs='+', help='sample karyotypes e.g. XY XX [default: all XX]; skip chromosome Y for XX samples; the number of karyotypes and order must match the --bam order')
 
     # Read filtering
     opt.add_argument('--map-qual',       metavar='<INT>',   type=int,   default=5,    help='minimum mapping quality [default: 5]')
@@ -79,8 +93,8 @@ def genotype_parser(subparsers):
     
     # Misc
     opt.add_argument('-t',   '--threads',      metavar='<INT>',     type=int, default=1, help='number of worker processes [default: 1]')
-    opt.add_argument('-log', '--debug-mode',   action='store_true', default=False, help='write locus diagnostics to <output_stem>_debug.log and allele-length histograms to the VCF')
-    opt.add_argument('--detailed',       action='store_true', default=False, help='write per-read allele, methylation, and strand information to <output_stem>_reads.tsv')
+    opt.add_argument('-log', '--debug-mode',   action='store_true', default=False, help='write locus diagnostics to <output_stem>_debug.log.gz and allele-length histograms to the VCF')
+    opt.add_argument('--detailed',       action='store_true', default=False, help='write per-read allele, methylation, and strand information to <output_stem>_reads.tsv.gz')
     opt.add_argument('--strict',         action='store_true', help='retain catalog boundaries; set FV=1 when a flanking insertion would extend the allele [default: False]')
     opt.add_argument('--gvcf',           action='store_true', help="gvcf mode: write gVCF output. Include all loci from the reference catalog in the VCF. [Default: False]")
 
@@ -169,7 +183,9 @@ def worker_init(bam_file, region_ranges, args, out_file, sample_idx, thread_idx)
     :param sample_idx:    sample index
     :param thread_idx:    thread index
     """
-    Cooper(bam_file, region_ranges, args, out_file, sample_idx, thread_idx)
+    worker = Cooper(bam_file, region_ranges, args, out_file, sample_idx, thread_idx)
+    if worker.logger is not None:
+        return worker.logger.counts
 
 
 def resolve_output_path(vcf_arg):
@@ -202,13 +218,13 @@ def resolve_output_directory(vcf_arg):
 
 
 
-def concat_thread_outputs(base_path, n_threads, debug=False, detailed=False):
+def concat_thread_outputs(base_path, n_threads, detailed=False):
     """
-    Concatenate per-thread VCF (and optionally log) outputs into a single file.
+    Concatenate per-thread VCF and read report outputs.
 
     :param base_path: base output path (no extension)
     :param n_threads: total number of threads
-    :param debug:     whether to also concatenate debug logs
+    :param detailed:  whether to also concatenate gzipped read reports
     """
     parent   = Path(base_path).parent
     stem     = Path(base_path).name
@@ -225,24 +241,14 @@ def concat_thread_outputs(base_path, n_threads, debug=False, detailed=False):
             os.remove(thread_vcf)
     print('Concatenation complete.', file=sys.stderr)
 
-    # --- log concatenation ---
-    if debug:
-        with open(f'{base_path}_debug.log', 'a') as out_log:
-            for tidx in range(1, n_threads):
-                thread_log = f'{hidden}_debug_{tidx}.log'
-                with open(thread_log) as fh:
-                    for line in fh:
-                        print(line.strip(), file=out_log)
-                os.remove(thread_log)
-
     #--- read-level info concatenation ---
     if detailed:
-        with open(f'{base_path}_reads.tsv', 'a') as rr_fh:
+        # Concatenated gzip members decompress as one TSV. Only worker 0 writes the header.
+        with open(f'{base_path}_reads.tsv.gz', 'ab') as rr_fh:
             for tidx in range(1, n_threads):
-                thread_rr = f'{hidden}_reads_{tidx}.tsv'
-                with open(thread_rr) as fh:
-                    for line in fh:
-                        print(line.strip(), file=rr_fh)
+                thread_rr = f'{hidden}_reads_{tidx}.tsv.gz'
+                with open(thread_rr, 'rb') as fh:
+                    shutil.copyfileobj(fh, rr_fh)
                 os.remove(thread_rr)
 
 def genotype_run(args) -> None:
@@ -255,7 +261,7 @@ def genotype_run(args) -> None:
 
     # --- file validation ---
     fasta_check(args.fasta)
-    tabix_check(args.regions)
+    tabix_check(args.regions, args.contigs)
 
     args.aln_format = FORMAT_MAP.get(args.aln_format, 'rb')
 
@@ -282,18 +288,12 @@ def genotype_run(args) -> None:
     base_output = resolve_output_path(args.vcf) if output_dir is None else str(output_dir)
 
     # --- tabix region processing ---
-    tbx = pysam.Tabixfile(args.regions)
-    if not args.contigs:
-        args.contigs = sorted(tbx.contigs)
-        total_loci   = sum(1 for _ in tbx.fetch())
-    else:
-        args.contigs = sorted(args.contigs)
-        total_loci   = sum(1 for c in args.contigs for _ in tbx.fetch(c))
+    with pysam.TabixFile(args.regions) as tbx:
+        args.contigs = sorted(args.contigs or tbx.contigs)
+        locus_counts = {contig: sum(1 for _ in tbx.fetch(contig)) for contig in args.contigs}
 
-    if total_loci < args.threads:
+    if sum(locus_counts[contig] for contig in args.contigs) < args.threads:
         args.threads = 1
-
-    tbx.close()
 
     # --- karyotype setup ---
     args.karyotype = (
@@ -328,10 +328,20 @@ def genotype_run(args) -> None:
         sample_name = sample_stem(bam_file)
         print(f'Processing sample: {sample_name}\n', file=sys.stderr)
 
-        AVG_READ = check_alnfile(bam_file, args)
-        tbx = pysam.Tabixfile(args.regions)
-        fetcher = splitregions_density(tbx, args.contigs, total_loci, args.threads, AVG_READ, args.flank)
-        tbx.close()
+        sample_args = copy(args)
+        if not args.karyotype[sample_idx]:
+            skipped = [contig for contig in args.contigs if is_y_contig(contig)]
+            if skipped:
+                print(f'Skipping chromosome Y contigs for XX sample {sample_name} ({", ".join(skipped)})', file=sys.stderr)
+                sample_args.contigs = [contig for contig in args.contigs if contig not in skipped]
+        total_loci = sum(locus_counts[contig] for contig in sample_args.contigs)
+        if total_loci < sample_args.threads:
+            sample_args.threads = 1
+        threads = sample_args.threads
+
+        avg_read = check_alnfile(bam_file, sample_args) if total_loci else 0
+        with pysam.TabixFile(args.regions) as tbx:
+            fetcher = splitregions_density(tbx, sample_args.contigs, total_loci, threads, avg_read, args.flank)
 
         # resolve per-sample output path
         if output_dir is not None:
@@ -340,9 +350,10 @@ def genotype_run(args) -> None:
             out_file = base_output or sample_name
 
         # --- multithreaded ---
-        if args.threads > 1:
+        if threads > 1:
             all_success = True
             errors      = []
+            worker_counts = [None] * threads
 
             progress    = mp.Value('q', 0)               # loci finished across all workers (shared counter)
             alignment_lock = mp.Lock()
@@ -360,11 +371,11 @@ def genotype_run(args) -> None:
                     errors.append(str(e))
                     print(f'Worker failed: {e}', file=sys.stderr)
 
-                with ProcessPoolExecutor(max_workers=args.threads, initializer=init_shared_progress,
+                with ProcessPoolExecutor(max_workers=threads, initializer=init_shared_progress,
                                          initargs=(progress, alignment_lock)) as ex:
                     futures = {
-                        ex.submit(worker_init, bam_file, fetcher[i], args, out_file, sample_idx, i): i
-                        for i in range(args.threads)
+                        ex.submit(worker_init, bam_file, fetcher[i], sample_args, out_file, sample_idx, i): i
+                        for i in range(threads)
                     }
                     pending = set(futures)
 
@@ -376,7 +387,7 @@ def genotype_run(args) -> None:
                         for f in done:
                             i = futures[f]
                             try:
-                                f.result()                       # raises if the worker failed
+                                worker_counts[i] = f.result()    # raises if the worker failed
                             except BrokenProcessPool:
                                 all_success = False
                                 errors.append(f'Worker {i}: process exited unexpectedly')
@@ -400,7 +411,7 @@ def genotype_run(args) -> None:
 
             # ── only concat if all threads succeeded ─────────────────────────
             if all_success:
-                concat_thread_outputs(out_file, args.threads, debug=args.debug_mode, detailed=args.detailed)
+                concat_thread_outputs(out_file, threads, detailed=args.detailed)
             else:
                 print(f'Skipping concat — {len(errors)} worker error(s):',
                     file=sys.stderr)
@@ -410,7 +421,10 @@ def genotype_run(args) -> None:
 
         # --- single threaded ---
         else:
-            worker_init(bam_file, fetcher[0], args, out_file, sample_idx, 0)
+            worker_counts = [worker_init(bam_file, fetcher[0], sample_args, out_file, sample_idx, 0)]
+
+        if args.debug_mode:
+            finish_debug_log(out_file, sample_name, worker_counts)
 
     elapsed = ti.default_timer() - start_time
     sys.stderr.write(f'\nElapsed time: {elapsed:.2f} seconds\n')
