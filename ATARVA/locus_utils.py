@@ -1,8 +1,12 @@
 from bisect import bisect_left, bisect_right
 
 from ATARVA.realignment import stripSW, Inputs
-from ATARVA.process_softclips import cigar_stats
+from ATARVA.process_softclips import _cigar_tuples, cigar_stats
 from ATARVA.decompose         import motif_decomposition
+
+# check insertion fit threshold length
+MAX_INSERTION_FIT_LENGTH = 30_000
+
 
 def break_locuskey(locus_key):
     """
@@ -147,40 +151,92 @@ def subset_reads(cooper, locus_data):
     locus_data.depth          = len(read_indices)
 
 
-def _check_insertion_fit(cooper, ins_neighbors, insert, locus):
+def _insertion_match_counts(insert, target, query_pos, target_pos, cigar):
     """
-    check if the insertion fits in the reference context
+    Count exact matches and alignment columns from a Parasail CIGAR.
+    
+    :param insert: inserted sequence
+    :param target: target sequence
+    :param query_pos: starting position in the query
+    :param target_pos: starting position in the target
+    :param cigar: CIGAR string from the alignment
+    """
+
+    exact_matches = aligned_columns = 0
+    for op, length in _cigar_tuples(cigar):
+        aligned_columns += length
+        if op == 0:  # M represents both matches and mismatches.
+            query_bases = insert[query_pos:query_pos + length].upper()
+            target_bases = target[target_pos:target_pos + length].upper()
+            exact_matches += sum(q == t for q, t in zip(query_bases, target_bases))
+        if op != 2:  # A deletion does not consume the query.
+            query_pos += length
+        if op != 1:  # An insertion does not consume the target.
+            target_pos += length
+
+    return exact_matches, aligned_columns
+
+
+def _check_insertion_fit(cooper, ins_neighbors, insert, locus, *, insertion_pos=None):
+    """Check whether the current locus is selected for a flank insertion.
 
     :param cooper: ATaRVa object
-    :param ins_neighbors: list of neighboring loci coordinates for the insertion
+    :param ins_neighbors: candidate repeats in catalog order
     :param insert: inserted sequence
-    :return: True if the insertion fits, False otherwise
+    :param locus: current locus
+    :param insertion_pos: reference position of the insertion, for the debug log
     """
+    current_locus = (locus.chrom, locus.start, locus.end, locus.motif)
+    insert_length = len(insert)
+    if insert_length > MAX_INSERTION_FIT_LENGTH:
+        if not ins_neighbors or ins_neighbors[0] != current_locus:
+            return False
+        if cooper.args.debug_mode:
+            cooper.logger.debug(
+                "%s:%d-%d-%s;Assigned %d bp insertion to the first candidate repeat without alignment (limit %d bp)",
+                *current_locus, insert_length, MAX_INSERTION_FIT_LENGTH,
+                extra={'section': 'Flank insertions'},
+            )
+        return True
+
+    logger = getattr(cooper, 'logger', None)
+    if logger is not None:
+        position = f' at {locus.chrom}:{insertion_pos}' if insertion_pos is not None else ''
+        logger.debug('Insertion fit for %d bp%s', insert_length, position, extra={'section': 'Flank insertions'})
 
     max_match_locus = None
     max_match_score = 0
     for neighbor in ins_neighbors:
         n_chrom, n_start, n_end, n_motif = neighbor
         ref_seq = cooper.ref.fetch(n_chrom, n_start, n_end)
-        target  = ""
-        while len(target) < len(insert): target += ref_seq
-        alignment_score, _align_score, target_begin, target_end, query_begin, query_end, sCigar = stripSW(Inputs(target, insert), False)
+        if not ref_seq: continue
+        copies = (insert_length + len(ref_seq) - 1) // len(ref_seq)
+        target = ref_seq * copies
+        alignment_score, _, target_begin, _, query_begin, query_end, sCigar = stripSW( Inputs(target, insert), False, force_parasail=True)
         matches, _ = cigar_stats(sCigar, False)
 
-        if query_end - query_begin <= round(0.2 * len(insert)) or \
-           matches / (query_end - query_begin) < 0.7:
-            continue
-        if alignment_score > max_match_score:
+        query_span = query_end - query_begin
+        fits = query_span > round(0.2 * insert_length) and matches / query_span >= 0.7
+        if logger is not None:
+            exact_matches, aligned_columns = _insertion_match_counts(insert, target, query_begin, target_begin, sCigar)
+            logger.debug(
+                '  %s:%d-%d-%s | Aligned identity %.1f%% | Insertion matched %.1f%% | Score %d | %s',
+                *neighbor, 100 * exact_matches / max(1, aligned_columns), 100 * exact_matches / max(1, insert_length),
+                alignment_score, 'passes fit filters' if fits else 'fails fit filters',
+                extra={'section': 'Flank insertions'},
+            )
+        if fits and alignment_score > max_match_score:
             max_match_score = alignment_score
             max_match_locus = neighbor
 
-    if max_match_locus is None:
-        return False
+    if logger is not None:
+        if max_match_locus is None:
+            logger.debug('  Maximum-match locus none passed the fit filters', extra={'section': 'Flank insertions'})
+        else:
+            logger.debug('  Maximum-match locus %s:%d-%d-%s (score %d)',
+                         *max_match_locus, max_match_score, extra={'section': 'Flank insertions'})
 
-    if max_match_locus == (locus.chrom, locus.start, locus.end, locus.motif):
-        return True
-    else:
-        return False
+    return max_match_locus == current_locus
 
 
 def process_flank_insertions(cooper, flank_insertions, ref_allele, ref_length, query, locus, locus_neighbors, insert_positions, is_left):
@@ -219,7 +275,7 @@ def process_flank_insertions(cooper, flank_insertions, ref_allele, ref_length, q
             for r in cooper.tbx.fetch(locus.chrom, ins_rpos - cooper.args.flank, ins_rpos + cooper.args.flank)
         ]
 
-        check_insfit = _check_insertion_fit(cooper, ins_neighbors, insert, locus)
+        check_insfit = _check_insertion_fit(cooper, ins_neighbors, insert, locus, insertion_pos=ins_rpos)
         if check_insfit:
             ILR  += 1
             adj_pos = ins_qs if is_left else ins_qe
@@ -339,7 +395,8 @@ def process_locus(cooper, locus_key):
         cooper.cooper_insert_positions[read_index] |= pending_insertions
 
     if cooper.args.debug_mode:
-        cooper.logger.debug(f"{locus_key};Larger_ins={ILR};Partial_ins={PI};Complete_ins={CI}")
+        cooper.logger.debug('Larger insertions %d | Partial %d | Complete %d', ILR, PI, CI,
+                            extra={'section': 'Flank insertions'})
 
     count_alleles(cooper, locus_key) # updates frequency of allele lengths in cooper.cooper_loci_data[locus_key]
 
