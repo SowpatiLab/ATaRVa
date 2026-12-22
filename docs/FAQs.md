@@ -18,7 +18,7 @@ cluster-fraction default remains 0.2; KDE also has its own internal cutoffs.
 
 ## How do I request per-read information?
 
-Use `--detailed`. It writes `<output_stem>_reads.tsv` with per-read repeat
+Use `--detailed`. It writes `<output_stem>_reads.tsv.gz` with per-read repeat
 sequence, length, motif decomposition, available methylation scores,
 assigned `H1`/`H2`/`OL` label, and alignment STRAND. It does not require
 `--decompose` to populate its per-read DS column. See the
@@ -33,9 +33,9 @@ created automatically. `-o results.vcf` uses `results/` for multiple inputs.
 Input filename stems must be unique; duplicate sample names are rejected
 before writing outputs to prevent overwrites.
 
-`--debug-mode` / `-log` writes `<output_stem>_debug.log`. Worker fragments are
-merged into one log per sample. The file can be empty if no locus has enough
-supporting reads. A new run replaces earlier debug entries.
+`--debug-mode` / `-log` writes `<output_stem>_debug.log.gz`. Worker fragments are
+merged into one gzip-compressed log per sample. A new run replaces earlier debug entries.
+See the [debug log guide](debug_log.md) for field definitions.
 
 Console output is separate: progress and errors use stderr, while tag
 detection messages use stdout. Use `>run.log 2>&1` to capture both. The

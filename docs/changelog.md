@@ -2,8 +2,14 @@
 
 ### Unreleased
 
+* Made SNP-based haplotype ordering independent of Python's hash seed by processing alternate bases in a fixed order.
 * Reduced peak memory during parallel genotyping by running large consensus alignments and realignments one at a time across workers. Large abPOA jobs use temporary aligners so workers can release their alignment buffers after each job.
 * Fixed a native SSW query-profile memory leak and added a Parasail fallback when traceback buffer sizing or alignment scores could exceed SSW's integer limits.
+* Compressed the `--detailed` per-read report by default as `_reads.tsv.gz`.
+* Structured `--debug-mode` output as one gzip-compressed `_debug.log.gz` per sample. Grouped read support, flank rescue, genotyping decisions, and call outcomes by locus. Added a separate section for oversized soft clips with read names and candidate loci, plus a sample summary with counts by skip reason and rescue method.
+* Logged consensus outliers by read name and allele length. When the estimated abPOA matrix exceeds 8 GiB, the debug log reports the estimate in GB and the reads contributing to the median-length fallback for each affected allele group.
+* Added a [debug log guide](debug_log.md) that explains the output and how to interpret its counters.
+* Switched flank insertion fit checks to Parasail. Insertions over 30 kb are assigned to the first candidate repeat in catalog order without alignment, and the assignment is recorded in the debug log.
 
 ### v0.10.0
 
