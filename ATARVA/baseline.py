@@ -1,13 +1,15 @@
+import gzip
 import numpy    as np
 import pysam
-import sys, os, logging
+import sys, os
 
 from pathlib import Path
 from tqdm import tqdm
 from sortedcontainers import SortedList
-from collections import defaultdict
+from collections import Counter, defaultdict
 
 from ATARVA.alignment_memory  import set_worker_alignment_lock
+from ATARVA.debug_log         import DebugLog, SKIP_LABELS, debug_log_path
 from ATARVA.decompose         import motif_decomposition, longest_pure_repeat
 from ATARVA.structures        import ReadLocusInfo, LocusInfo, ReadInfo, LocusVariation, ExtendedRead
 from ATARVA.vcf_writer        import vcf_writer, write_homozygous_call, write_heterozygous_call, write_fail_call
@@ -20,15 +22,11 @@ from ATARVA.locus_utils       import process_locus, break_locuskey
 from ATARVA.genotype_utils    import analyse_genotype
 from ATARVA.process_softclips import process_flank_stretches, check_flank
 from ATARVA.flank_utils       import check_flank_order, process_flanks
-from ATARVA.sa_utils          import process_upstreamsa
+from ATARVA.sa_utils          import SupplementaryAlignment, process_upstreamsa
 from ATARVA.length_utils      import write_reads_report
 
 
-SKIP_MESSAGES = {
-    0: 'Locus failed - insufficient reads support',
-    1: 'Locus failed - insufficient reads for haplogroup',
-    6: 'Locus skipped - the locus is not a repetitive sequence.'
-}
+SKIP_REASONS = {0: 'low_support', 1: 'haplogroup'}
 
 WINDOW_SIZE      = 1000
 WINDOW_THRESHOLD = 500
@@ -100,24 +98,19 @@ class Cooper:
         """
 
         self.terminal_stderr = os.fdopen(os.dup(2), 'w')
-        self.logfile         = os.devnull
+        self.logfile = debug_log_path(out_file, thread_idx) if args.debug_mode else os.devnull
 
         # --- output paths ---
         is_primary = thread_idx in (-1, 0)
         if is_primary:
             self.outfile = f'{out_file}.vcf'
-            if args.debug_mode: self.logfile = f'{out_file}_debug.log'
-            if args.detailed: self.reads_report_file = f'{out_file}_reads.tsv'
+            if args.detailed: self.reads_report_file = f'{out_file}_reads.tsv.gz'
         else:
             hidden = _hidden_path(out_file)
             self.outfile = f'{hidden}_thread_{thread_idx}.vcf'
-            if args.debug_mode: self.logfile = f'{hidden}_debug_{thread_idx}.log'
-            if args.detailed: self.reads_report_file = f'{hidden}_reads_{thread_idx}.tsv'
+            if args.detailed: self.reads_report_file = f'{hidden}_reads_{thread_idx}.tsv.gz'
 
-        if args.debug_mode:
-            Path(self.logfile).write_text('')
-
-        with PysamWarningCapture(self.logfile):
+        with PysamWarningCapture(os.devnull):
             self.tbx  = pysam.Tabixfile(args.regions)
             self._tbx = pysam.Tabixfile(args.regions)
             self.bam  = pysam.AlignmentFile(bam_file, args.aln_format, reference_filename=args.fasta)
@@ -146,20 +139,13 @@ class Cooper:
 
         # --- logging ---
         if args.debug_mode:
-            self.logger = logging.getLogger(f'ATaRVa_logger.{sample_idx}.{thread_idx}')
-            self.logger.setLevel(logging.DEBUG)
-            self.logger.propagate = False
-            self.log_handler = logging.FileHandler(self.logfile, mode='a')
-            self.log_handler.setFormatter(logging.Formatter('%(levelname)s - %(message)s'))
-            self.logger.addHandler(self.log_handler)
+            self.logger = DebugLog(self.logfile)
 
         # --- read-level reporting ---
         if args.detailed:
+            self.reads_report_handle = gzip.open(self.reads_report_file, 'wt', encoding='utf-8')
             if is_primary:
-                Path(self.reads_report_file).write_text('#CHROM\tSTART\tEND\tMOTIF\tREAD_ID\tHAPLOTAG\tALLELE\tLENGTH\tDS\tMA\tMV\tSTRAND\n') # clear read-level file if it already exists
-            else:
-                Path(self.reads_report_file).write_text('')
-            self.reads_report_handle = open(self.reads_report_file, 'a')
+                self.reads_report_handle.write('#CHROM\tSTART\tEND\tMOTIF\tREAD_ID\tHAPLOTAG\tALLELE\tLENGTH\tDS\tMA\tMV\tSTRAND\n')
 
         self.disable_progress = False
         if self.args.threads > 1: self.disable_progress = True
@@ -212,8 +198,7 @@ class Cooper:
         self.outhandle.close()
         if args.detailed: self.reads_report_handle.close()
         if args.debug_mode:
-            self.logger.removeHandler(self.log_handler)
-            self.log_handler.close()
+            self.logger.close()
 
     # --- progress reporting ---
     def tick_progress(self, n=1):
@@ -257,6 +242,8 @@ class Cooper:
         self.region_itr              = None
         self.next_locus_key          = None
         self.genotyped_loci          = {}
+        self.logged_skipped_loci     = set()
+        self.locus_read_counts       = defaultdict(Counter) if self.logger is not None else None
 
     def read_catalog(self, chrom, start, end, start_locus, end_locus):
         """
@@ -289,6 +276,31 @@ class Cooper:
                 yield locus_key
 
 
+    def oversized_softclip_loci(self, read, left_clip, right_clip, region_start, region_end):
+        """
+        Yield repeat loci from softclipped reads without adding them to the worker's active window.
+        
+        :param read:         pysam.AlignedSegment object
+        :param left_clip:    length of left softclip
+        :param right_clip:   length of right softclip
+        :param region_start: start coordinate of the region (0-based)
+        :param region_end:   end coordinate of the region (exclusive)
+        """
+
+        start = max(0, read.reference_start - left_clip)
+        end   = read.reference_end + right_clip
+        for row in self.tbx.fetch(self.chrom, start, end):
+            fields = row.split('\t')
+            locus_start, locus_end = int(fields[1]), int(fields[2])
+            if locus_start >= region_end:
+                break
+            if locus_start < region_start or locus_end > region_end:
+                continue
+            if locus_start - self.args.flank < read.reference_start or locus_end + self.args.flank > read.reference_end:
+                motif = fields[3] if len(fields) > 3 else None
+                yield f'{self.chrom}:{locus_start}-{locus_end}-{motif}'
+
+
     # --- read processing ---
     def cooper_readmode(self, region_range: tuple, cidx: int):
         """
@@ -311,8 +323,9 @@ class Cooper:
 
         softclip_mode   = False
         if self.args.use_softclip or self.args.amplicon: softclip_mode = True
+        max_left_rescue = DROP_DISTANCE if softclip_mode else 0
 
-        with PysamWarningCapture(self.logfile):
+        with PysamWarningCapture(os.devnull):   # warnings from pysam/htslib are redirected /dev/null
             for raw_read in self.bam.fetch(chrom, region_start, region_end):
 
                 if raw_read.mapping_quality < self.args.map_qual or raw_read.is_secondary: # check the logic here
@@ -345,8 +358,13 @@ class Cooper:
                 start_softclip = end_softclip = 0
                 if raw_cigar[0][0]  == 4 and softclip_mode: start_softclip = raw_cigar[0][1]
                 if raw_cigar[-1][0] == 4 and softclip_mode: end_softclip   = raw_cigar[-1][1]
-                fetch_start = max(0, raw_read.reference_start - start_softclip)
-                fetch_end   = raw_read.reference_end + end_softclip    # whole read: read.loci must include loci past the chunk end
+                oversized_clip = start_softclip > DROP_DISTANCE or end_softclip > DROP_DISTANCE
+                if oversized_clip:
+                    # when either of softclips exceeds the DROP_DISTANCE, sticks to fetching between original coordinates
+                    fetch_start, fetch_end = raw_read.reference_start, raw_read.reference_end
+                else:
+                    fetch_start = max(0, raw_read.reference_start - start_softclip)
+                    fetch_end   = raw_read.reference_end + end_softclip
 
                 # --- flush completed loci ---
                 while self.cooper_loci_ends and fetch_start - DROP_DISTANCE > self.cooper_loci_ends[0]:
@@ -384,12 +402,20 @@ class Cooper:
                             del self.cooper_insert_positions[rindex]
                         self.prev_reads.discard(rindex)
 
-                # --- region end reached ---
-                if fetch_start > region_end:
+                # A later read can still reach back with a soft clip below the cutoff.
+                if raw_read.reference_start - max_left_rescue > region_end:
                     while self.cooper_loci_ends:
                         genotyped_count  += self.locus_processor()
                         self.tick_progress()
                     break
+
+                # if there is a oversized softclip the read is logged along with possibly affected loci
+                if oversized_clip and self.logger is not None:
+                    self.logger.skip_softclip(
+                        raw_read.query_name, start_softclip, end_softclip, DROP_DISTANCE,
+                        self.oversized_softclip_loci(raw_read, start_softclip, end_softclip,
+                                                     first_coords[0], last_coords[1]),
+                    )
 
                 # --- candidate loci: same tabix query and boundary test as the locus loop below ---
                 locus_rows    = list(self.tbx.fetch(chrom, fetch_start, fetch_end))
@@ -402,24 +428,26 @@ class Cooper:
                     if int(fields[2]) <= last_coords[1]:
                         has_candidate = True
                         break
-                # no assignable locus and no SA tag: the read would be dropped at `if not read.loci_coords`
-                # without touching any shared state, so skip building the ExtendedRead
-                if not has_candidate and not raw_read.has_tag('SA'):
+
+                # Cache SA alignments even if this alignment cannot support a locus on its own.
+                has_sa = raw_read.has_tag('SA')
+                sa_alignments, called_loci = self.supp_reads.get(raw_read.query_name, (None, None))
+                if has_sa:
+                    if sa_alignments is None:
+                        sa_alignments, called_loci = [], []
+                        self.supp_reads[raw_read.query_name] = (sa_alignments, called_loci)
+                    sa_alignments.append(SupplementaryAlignment.from_read(raw_read, raw_cigar, raw_read))
+                    called_loci.append([])
+                if not has_candidate: # no candidate loci for this read, skip to next read
                     continue
 
                 read = ExtendedRead.from_read(raw_read)
-
-                # process the SA tag to store relevant supplementary alignments
-                if read.has_tag('SA'):
-                    if read.query_name not in self.supp_reads:
-                        # stores both the observed supplementary reads and the loci keys that are genotyped for the read
-                        self.supp_reads[read.query_name] = [[read], [[]]]
-                    else:
-                        self.supp_reads[read.query_name][0].append(read)
-                        self.supp_reads[read.query_name][1].append([])
+                alignment_changed = False
 
                 # --- assign loci to read ---
                 softclip_loci  = {'keys': [], 'loci': [], 'coords': [], 'flags': []}
+                skipped_softclip_loci  = []
+                supplementary_attempts = set()
                 for row in locus_rows:
                     fields      = row.split('\t')
                     locus_start = int(fields[1])
@@ -438,24 +466,30 @@ class Cooper:
 
                     if not (first_coords[0] <= locus_start and locus_end <= last_coords[1]):
                         continue
+
+                    locus_key = f'{chrom}:{locus_start}-{locus_end}-{motif}'
+                    if self.locus_read_counts is not None:
+                        counts = self.locus_read_counts[locus_key]
+                        if raw_read.reference_start < locus_end and raw_read.reference_end > locus_start:
+                            counts['overlap'] += 1
                     
                     # check if the locus is outside the read's reference boundaries check if it's in the softclipped region
                     softclip_result = None
                     if softclip_mode and locus_start - self.args.flank < read.ref_start and \
-                        (start_softclip < DROP_DISTANCE and end_softclip < DROP_DISTANCE):
-                        if read.query_name in self.supp_reads:
-                            for sa_read in self.supp_reads[read.query_name][0][:-1]:
+                        (start_softclip <= DROP_DISTANCE and end_softclip <= DROP_DISTANCE):
+                        if sa_alignments is not None:
+                            for sa_read in sa_alignments[:-1]:
                                 # Checking if any of the upstream supplementary alignments cover the locus with flanks
-                                sa_start, sa_end = sa_read.reference_start, sa_read.reference_end
-                                if sa_start <= locus_start - self.args.flank and locus_end + self.args.flank <= read.ref_end:
+                                if sa_read.reference_start <= locus_start - self.args.flank and locus_end + self.args.flank <= read.ref_end:
+                                    if self.logger is not None: supplementary_attempts.add(locus_key)
                                     # this processes the upstream supplementary alignment and stretches the read
-                                    sa_update = process_upstreamsa(self, self.ref, read, sa_read, sa_start, sa_end, sa_read.cigartuples, locus_start - self.args.flank, locus_end + self.args.flank)
-                                    self.supp_reads[read.query_name][0][-1] = read     # updating the read in the sa reads saved 
+                                    sa_update = process_upstreamsa(self, self.ref, read, sa_read, locus_start - self.args.flank, locus_end + self.args.flank)
                                     if read.cigartuples[0][0] == 4 and softclip_mode:
                                         start_softclip = read.cigartuples[0][1]
                                     if read.cigartuples[-1][0] == 4 and softclip_mode:
                                         end_softclip = read.cigartuples[-1][1]
                                     if sa_update:
+                                        alignment_changed = True
                                         del_softclip_idx = set()
                                         for idx in range(len(softclip_loci['keys'])):
                                             upstream   = softclip_loci['coords'][idx]['upstream']
@@ -475,8 +509,12 @@ class Cooper:
                                         softclip_loci['coords'] = [coord for idx, coord in enumerate(softclip_loci['coords']) if idx not in del_softclip_idx]
                                         softclip_loci['flags']  = [flag for  idx, flag  in enumerate(softclip_loci['flags'])  if idx not in del_softclip_idx]
 
-                    if softclip_mode and (locus_start - self.args.flank < read.ref_start or locus_end + self.args.flank > read.ref_end) and \
-                        (start_softclip < DROP_DISTANCE and end_softclip < DROP_DISTANCE):
+                    needs_softclip = softclip_mode and (
+                        locus_start - self.args.flank < read.ref_start or locus_end + self.args.flank > read.ref_end
+                    )
+                    if needs_softclip and start_softclip < DROP_DISTANCE and end_softclip < DROP_DISTANCE:
+                        if self.locus_read_counts is not None:
+                            counts['clip_checks'] += 1
                         softclip_result = check_flank(self, read, locus_start, locus_end, start_softclip, end_softclip)
                         # result structure {'upstream':   (ref_flank_start, ref_flank_end, query_flank_start, query_flank_end),
                         #                   'downstream': (ref_flank_start, ref_flank_end, query_flank_start, query_flank_end)}
@@ -492,6 +530,8 @@ class Cooper:
                                 softclip_loci['loci'].append((chrom, locus_start, locus_end))
                                 softclip_loci['coords'].append(softclip_result)
                                 softclip_loci['flags'].append('FLANK_ORDER_INVALID')
+                    elif needs_softclip and not oversized_clip and self.logger is not None:
+                        skipped_softclip_loci.append(locus_key)
 
                     left_flank  = min(self.args.flank, clamp_zero(locus_start - read.ref_start))
                     right_flank = min(self.args.flank, clamp_zero(read.ref_end  - locus_end))
@@ -500,7 +540,6 @@ class Cooper:
                     read.right_flanks.append(right_flank)
                     read.loci_coords.append((locus_start - left_flank, locus_end + right_flank))
 
-                    locus_key = f'{chrom}:{locus_start}-{locus_end}-{motif}'
                     read.loci_keys.append(locus_key)
                     read.loci_data[locus_key] = ReadLocusInfo(halen=0, alen=0, rlen=locus_len, seq=[])
                     if locus_key not in self.cooper_loci_info:
@@ -508,12 +547,21 @@ class Cooper:
                                                                      motif=motif, name=locus_name)
 
 
+                if skipped_softclip_loci:
+                    # if the locus potentially falls in softclip but it wasn't rescued
+                    self.logger.skip_softclip(read.query_name, start_softclip, end_softclip,
+                                              DROP_DISTANCE, skipped_softclip_loci)
+
+                for locus_key in supplementary_attempts:
+                    self.locus_read_counts[locus_key]['sa_checks'] += 1
+                before_softclip_start, before_softclip_end = read.ref_start, read.ref_end
                 if softclip_mode and softclip_loci['coords']:
                     merged_coords = []
                     if sum([flag is None for flag in softclip_loci['flags']]) >= 1:
                         merged_coords = process_flanks(softclip_loci, read.ref_start, read.ref_end)
                     if len(merged_coords) > 0:
                         process_flank_stretches(self, read, merged_coords)
+                        alignment_changed = True
 
                     for idx, locus_key in enumerate(read.loci_keys):
                         locus_start = self.cooper_loci_info[locus_key].start
@@ -523,6 +571,9 @@ class Cooper:
                         read.left_flanks[idx]  = left_flank
                         read.right_flanks[idx] = right_flank
                         read.loci_coords[idx]  = (locus_start - left_flank, locus_end + right_flank)
+
+                if has_sa and alignment_changed:
+                    sa_alignments[-1] = SupplementaryAlignment.from_read(read, read.cigartuples, read.query_source)
 
                 # locations which were considered for softclip processing but failed the flank order check are removed from the read's loci list
                 del_locikeys = []
@@ -562,7 +613,11 @@ class Cooper:
                     else:
                         read_required = False
                 # if all loci have enough supporting reads with highest quality; this read is not processed
-                if not read_required: continue
+                if not read_required:
+                    if self.locus_read_counts is not None:
+                        for locus_key in read.loci_keys:
+                            self.locus_read_counts[locus_key]['depth_cap'] += 1
+                    continue
 
                 for locus_key in read.loci_keys:
                     if locus_key not in self.cooper_loci_data:
@@ -600,26 +655,19 @@ class Cooper:
                 if self.args.haplotag and read.has_tag(self.args.haplotag):
                     read.haplotag = [True, read.get_tag(self.args.haplotag), read.get_tag('PS') if read.has_tag('PS') else None]
 
-                # --- methylation extraction ---
-                mod_bases = ()
-                if read.has_tag('SA'):
-                    mod_bases = (list(read.mod_bases.items()) if read.mod_bases is not None else [])
-                elif read.has_tag('MM') or read.has_tag('Mm'):   # no MM/Mm tag -> no modified bases; parse at most once
-                    parsed_mods = read.modified_bases
-                    mod_bases = (list(parsed_mods.items()) if parsed_mods is not None else [])
-                else:
-                    mod_bases = []
-
                 if read.has_tag('cs'):
                     parse_cstag(self, read)
                 else:
                     parse_cigar(self, read)
 
-                for mods in mod_bases:
-                    if mods[0][0] == 'C' and mods[0][2] == 'm':
-                        mm_tag_extract(read, mods[1])
-                        self.cooper_read_data[read_index].methylation = read.methylation_calls
-                        break
+                # Parse modified bases from the original record that supplied the query.
+                source = read.query_source
+                if source.has_tag('MM') or source.has_tag('Mm'):
+                    for (base, _, modification), calls in (source.modified_bases or {}).items():
+                        if base == 'C' and modification == 'm':
+                            mm_tag_extract(read, calls)
+                            self.cooper_read_data[read_index].methylation = read.methylation_calls
+                            break
 
                 # --- populate loci data ---
                 for locus_key, locus_read_info in read.loci_data.items():
@@ -627,15 +675,24 @@ class Cooper:
 
                     # Making sure the locus is not already genotyped for this read (in case of supplementary alignments)
                     checked_insupp = False
-                    if read.has_tag('SA'):
+                    if has_sa:
                         # not checked before
-                        for supp_lkeys in self.supp_reads[read.query_name][1][:-1]:
+                        for supp_lkeys in called_loci[:-1]:
                             if locus_key in supp_lkeys:
                                 checked_insupp = True
                                 break
                         if not checked_insupp:
-                            self.supp_reads[read.query_name][1][-1].append(locus_key)
+                            called_loci[-1].append(locus_key)
                     if checked_insupp: continue
+
+                    if self.locus_read_counts is not None:
+                        counts = self.locus_read_counts[locus_key]
+                        counts['spanning'] += 1
+                        locus = self.cooper_loci_info[locus_key]
+                        if locus.start < before_softclip_start or locus.end > before_softclip_end:
+                            counts['clip_rescue'] += 1
+                        elif locus.start < raw_read.reference_start or locus.end > raw_read.reference_end:
+                            counts['sa_rescue'] += 1
 
                     ldata = self.cooper_loci_data[locus_key]
                     if ldata.depth >= self.args.max_reads:
@@ -684,16 +741,57 @@ class Cooper:
             self.tick_progress()
 
         while self.next_locus_key is not None:
-            _chrom, _start, _end, _motif = break_locuskey(self.next_locus_key)
             if self.next_locus_key in self.genotyped_loci:
                 print(*self.genotyped_loci[self.next_locus_key], file=self.outhandle, sep='\t')
                 del self.genotyped_loci[self.next_locus_key]
             else:
-                if self.args.gvcf:
-                    write_uncovered_call(self, _chrom, _start, _end, _motif)
-                self.tick_progress()    # locus never reached locus_processor (no reads)
+                self.finish_unwritten_locus(self.next_locus_key)
             self.next_locus_key = next(self.region_itr, None)
 
+
+    def finish_unwritten_locus(self, locus_key):
+        if self.logger is not None:
+            if locus_key in self.logged_skipped_loci:
+                self.logged_skipped_loci.remove(locus_key)
+            else:
+                with self.logger.locus(locus_key):
+                    self.log_skipped_locus('no_reads')
+                    self.log_locus_read_counts(locus_key, 0)
+        if self.args.gvcf:
+            write_uncovered_call(self, *break_locuskey(locus_key))
+        self.tick_progress()
+
+    def log_skipped_locus(self, reason, locus_data=None):
+        self.logger.counts['skip', reason] += 1
+        details = ''
+        if locus_data is not None:
+            self.logger.counts['locus', 'no_call'] += 1
+            details = f' (locus depth {locus_data.depth}, --min-reads {self.args.min_reads})'
+        self.logger.debug('Skipped locus. %s%s.', SKIP_LABELS[reason], details, extra={'section': 'Outcome'})
+
+    def log_locus_read_counts(self, locus_key, retained, *, called=False):
+        counts = self.locus_read_counts.pop(locus_key, Counter())
+        self.logger.debug(
+            'Aligned overlaps after mapping and window filters %d | Usable spans before depth selection %d | '
+            'Bypassed at depth cap %d | Retained for genotyping %d',
+            counts['overlap'], counts['spanning'], counts['depth_cap'], retained,
+            extra={'section': 'Read support'},
+        )
+        if self.args.use_softclip or self.args.amplicon:
+            self.logger.debug(
+                'Soft-clip checks %d, usable rescued spans %d | Supplementary checks %d, usable rescued spans %d',
+                counts['clip_checks'], counts['clip_rescue'],
+                counts['sa_checks'], counts['sa_rescue'],
+                extra={'section': 'Flank rescue'},
+            )
+        if counts['clip_rescue']:
+            self.logger.counts['rescue', 'clip'] += 1
+            if called:
+                self.logger.counts['rescue_called', 'clip'] += 1
+        if counts['sa_rescue']:
+            self.logger.counts['rescue', 'sa'] += 1
+            if called:
+                self.logger.counts['rescue_called', 'sa'] += 1
 
     def locus_processor(self):
         """
@@ -703,8 +801,16 @@ class Cooper:
         """
         self.cooper_loci_ends.pop(0)
         locus_key   = self.cooper_loci_keys.pop(0)
+        if self.logger is None:
+            return self.genotype_locus(locus_key)
+        with self.logger.locus(locus_key):
+            return self.genotype_locus(locus_key)
 
+    def genotype_locus(self, locus_key):
         if locus_key not in self.cooper_loci_data:
+            if self.logger is not None:
+                self.log_skipped_locus('no_reads')
+                self.log_locus_read_counts(locus_key, 0)
             write_fail_call(self, locus_key)
             return 0
 
@@ -730,6 +836,8 @@ class Cooper:
 
         # --- category 1 — homozygous ---
         if locus_data.hap_category == 1:
+            if self.logger is not None:
+                self.logger.debug('Method homozygous call', extra={'section': 'Genotyping'})
             read_seqs = [read_seqs[rid][0] for rid in locus_data.reads]
             alen_list    = [len(s) for s in read_seqs]
             lower, upper = (round(x) for x in np.percentile(np.array(alen_list), [2.5, 97.5]))
@@ -767,7 +875,10 @@ class Cooper:
                     locus_data.gt_lpcn        = (lpcn, lpcn)
 
             else:
-                ALT, allele_length = alt_sequence(locus_data.read_aseqs, locus_data.reads, self.args.amplicon, self.poa_aligner)
+                ALT, allele_length = alt_sequence(
+                    locus_data.read_aseqs, locus_data.reads, self.args.amplicon, self.poa_aligner,
+                    locus_key=locus_key, logger=self.logger, read_names=locus_data.read_names,
+                )
                 meth_data = calculate_methylation(self, locus_data.reads, locus_data.read_methylation, ALT)
                 locus_data.gt_alens       = (len(ALT), len(ALT))
                 if ucluster: locus_data.gt_ucluster    = ('-'.join(ucluster), '-'.join(ucluster), None)
@@ -790,13 +901,11 @@ class Cooper:
         # --- category 2 — ambiguous ---
         elif locus_data.hap_category == 2:
             analyse_genotype(self, locus_key)
-            if not locus_data.is_genotyped:
-                msg = SKIP_MESSAGES.get(
-                    locus_data.skip_code,
-                    "Locus skipped — insufficient significant SNPs.")
 
         # --- category 3 — phased / heterozygous ---
         elif locus_data.hap_category == 3:
+            if self.logger is not None:
+                self.logger.debug('Method read haplotags', extra={'section': 'Genotyping'})
             allele_count = {}
             phased_reads = set()
             alen_lists   = []
@@ -811,7 +920,10 @@ class Cooper:
                 ucluster     = [str(a) for a in sorted([x for x in alen_list if x < lower or x > upper])]
 
                 if seqs:
-                    ALT, allele_length = alt_sequence(locus_data.read_aseqs, hap_reads, self.args.amplicon, self.poa_aligner)
+                    ALT, allele_length = alt_sequence(
+                        locus_data.read_aseqs, hap_reads, self.args.amplicon, self.poa_aligner,
+                        locus_key=locus_key, logger=self.logger, read_names=locus_data.read_names, allele_group=f'H{h + 1}',
+                    )
                     allele_length = len(ALT)
                 else:
                     ALT           = '<DEL>'
@@ -864,10 +976,28 @@ class Cooper:
             write_heterozygous_call(self, locus_key)
             locus_data.is_genotyped = 1
 
-        # --- no category — write fail if needed ---
-        else:
-            if locus_data.skip_code == 0:
+        if not locus_data.is_genotyped:
+            if self.logger is not None:
+                reason = SKIP_REASONS.get(locus_data.skip_code, 'unresolved')
+                self.log_skipped_locus(reason, locus_data)
+            if locus_data.hap_category not in (1, 2, 3) and locus_data.skip_code == 0:
                 write_fail_call(self, locus_key)
+            elif self.logger is not None:
+                self.logged_skipped_loci.add(locus_key)
+        elif self.logger is not None:
+            self.logger.counts['locus', 'called'] += 1
+            support = [len(reads) for reads in locus_data.hap_read_sets]
+            if locus_data.hap_category == 1:
+                support = [len(locus_data.reads)]
+            elif self.haploid or (support[1] == 0 or locus_data.hap_read_sets[0] == locus_data.hap_read_sets[1]):
+                support = support[:1]
+            self.logger.debug(
+                'Called. Supporting reads by allele group %s', ', '.join(map(str, support)),
+                extra={'section': 'Outcome'},
+            )
+
+        if self.logger is not None:
+            self.log_locus_read_counts(locus_key, len(locus_data.reads), called=locus_data.is_genotyped)
 
         # --- cleanup ---
         del self.cooper_loci_data[locus_key]
