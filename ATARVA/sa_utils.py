@@ -1,3 +1,7 @@
+from dataclasses import dataclass
+
+import pysam
+
 from ATARVA.process_softclips import align_sequences, generate_md_tag, generate_cs_tag
 from ATARVA.process_softclips import _cigar_tuples, _cigar_string, _collapse_mismatches
 from ATARVA.process_softclips import join_cigars, join_mdtags, join_cstags, valid_md, valid_cs
@@ -37,6 +41,29 @@ def _query_length(cigartuples: list[tuple[int, int]]):
         if op in (0, 1, 4, 5, 7, 8): # M/I/S/=/X consume query
             query_length += length
     return query_length
+
+
+@dataclass(slots=True)
+class SupplementaryAlignment:
+    """Keep alignment geometry and retain the original BAM record only if it can supply the full query."""
+
+    reference_start: int
+    reference_end: int
+    ref_end: int
+    query_source: pysam.AlignedSegment | None
+    cigar: list[tuple[int, int]] | None
+
+    @classmethod
+    def from_read(cls, read, cigar, query_source):
+        if query_source.query_length != _query_length(cigar):
+            query_source = None
+        return cls(read.reference_start, read.reference_end, getattr(read, 'ref_end', read.reference_end),
+                   query_source, None if query_source is read else cigar)
+
+    @property
+    def cigartuples(self):
+        return self.query_source.cigartuples if self.cigar is None else self.cigar
+
 
 def _ref_length(cigartuples: list[tuple[int, int]]):
     ref_length = 0
@@ -323,14 +350,15 @@ def _collapse_matches(cigar, match_char='M'):
     return new_cigar
 
 
-def process_upstreamsa(cooper, ref, read, sa_read, sa_start, sa_end, sa_cigar, repeat_flank_start, repeat_flank_end):
+def process_upstreamsa(cooper, ref, read, sa_read, repeat_flank_start, repeat_flank_end):
     """
     Process the supplementary alignments of a read to check if any of them cover the locus of interest.
     """
 
+    sa_cigar = sa_read.cigartuples
     sa_startclip = 0
-    if sa_read.cigartuples[0][0] == 4 or sa_read.cigartuples[0][0] == 5:
-        sa_startclip = sa_read.cigartuples[0][1]
+    if sa_cigar[0][0] == 4 or sa_cigar[0][0] == 5:
+        sa_startclip = sa_cigar[0][1]
     read_startclip = 0
     if read.cigartuples[0][0] == 4 or read.cigartuples[0][0] == 5:
         read_startclip = read.cigartuples[0][1]
@@ -340,26 +368,25 @@ def process_upstreamsa(cooper, ref, read, sa_read, sa_start, sa_end, sa_cigar, r
     if read.cigartuples[-1][0] == 4:
         end_softclip = read.cigartuples[-1][1]
 
-    if not _query_length(read.cigartuples) == _query_length(sa_read.cigartuples):
+    query_len = _query_length(read.cigartuples)
+    if query_len != _query_length(sa_cigar):
         return False
     if read.ref_end <= sa_read.ref_end: return False
 
-    query_len = _query_length(read.cigartuples)
-    query_seq = ""
-    primary = "READ"
-    if len(read.query_sequence) == query_len and len(read.query_qualities) == query_len:
-        query_seq = read.query_sequence
-        primary = "READ"
-    elif len(sa_read.query_sequence) == query_len and len(sa_read.query_qualities) == query_len:
-        query_seq = sa_read.query_sequence
-        primary = "SA"
-
-    if query_seq == "":
-        return False
+    query_source    = read.query_source
+    query_qualities = read.query_qualities if query_source.query_length == query_len else None
+    if query_qualities is None:
+        query_source = sa_read.query_source
+        if query_source is None:
+            return False
+        query_qualities = query_source.query_qualities
+        if query_qualities is None:
+            return False
+    query_seq = query_source.query_sequence
 
     flank = 0
     result_up   = _trim_upcigar(read.cigartuples, 0, read.ref_start, repeat_flank_start-flank, repeat_flank_end+flank)
-    result_down = _trim_downcigar(sa_cigar, _query_length(sa_cigar), sa_end, repeat_flank_start-flank, repeat_flank_end+flank)
+    result_down = _trim_downcigar(sa_cigar, query_len, sa_read.reference_end, repeat_flank_start-flank, repeat_flank_end+flank)
     if result_up is None or result_down is None:
         return False
     
@@ -378,10 +405,10 @@ def process_upstreamsa(cooper, ref, read, sa_read, sa_start, sa_end, sa_cigar, r
     pa_conf_cigarstring   = _cigar_string(pa_conf_cigar)
     joined_cigar = f'{sa_conf_qpos}S' + join_cigars(sa_cigarstring, pa_conf_cigarstring)
 
-    if primary != "READ":
+    if query_source is not read.query_source:
         read.query_sequence  = query_seq
-        read.query_qualities = sa_read.query_qualities
-        read.mod_bases       = sa_read.modified_bases
+        read.query_qualities = query_qualities
+        read.query_source    = query_source
     if '=' not in read.cigarstring:
         joined_cigar = joined_cigar.replace('=', 'M').replace('X', 'M')
     if 'X' not in read.cigarstring:
