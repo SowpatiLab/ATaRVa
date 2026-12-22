@@ -37,9 +37,11 @@ usage: atarva genotype [-h] -f <FILE> -b <FILE> [<FILE> ...] -r <FILE>
                        [--contigs CONTIGS [CONTIGS ...]]
                        [--karyotype <STR> [<STR> ...]] [--map-qual <INT>]
                        [--min-reads <INT>] [--max-reads <INT>] [--flank <INT>]
-                       [--use-softclip] [--snp-dist <INT>] [--snp-count <INT>]
+                       [--use-softclip] [--snp-dist <INT>]
+                       [--snp-dist-max <INT>] [--snp-count <INT>]
                        [--snp-qual <INT>] [--phased-frac <FLOAT>]
-                       [--cluster-frac <FLOAT>] [--haplotag <STR>]
+                       [--cluster-frac <FLOAT>] [--hp-stutter-frac <FLOAT>]
+                       [--stutter-frac <FLOAT>] [--haplotag <STR>]
                        [--meth-prob <FLOAT>] [--methviz] [--decompose]
                        [--amplicon] [-t <INT>] [-log] [--detailed] [--strict]
                        [--gvcf] [-v]
@@ -170,7 +172,11 @@ Optional arguments:
   --flank <INT>         flank length (bp) to search for insertions [default:
                         10]
   --use-softclip        use softclip information [default: False]
-  --snp-dist <INT>      max SNP distance from repeat [default: 3000]
+  --snp-dist <INT>      SNPs within this distance from the repeat are used for
+                        the first phasing attempt [default: 3000]
+  --snp-dist-max <INT>  if the first attempt fails, phasing is retried with
+                        SNPs within this wider distance (0 = no retry)
+                        [default: 8000]
   --snp-count <INT>     number of SNPs for phasing [default: 3]
   --snp-qual <INT>      min base quality at SNP position [default: 20]
   --phased-frac <FLOAT>
@@ -179,6 +185,16 @@ Optional arguments:
   --cluster-frac <FLOAT>
                         minimum fraction of spanning reads supporting each
                         cluster [default: 0.2]
+  --hp-stutter-frac <FLOAT>
+                        homopolymers, length-based calls: a second allele 1 bp
+                        from the main one needs at least this fraction of the
+                        clustered reads, else it is treated as stutter (0 =
+                        off) [default: 0.30]
+  --stutter-frac <FLOAT>
+                        other motifs, length-based calls: a second allele 1 bp
+                        or one repeat unit from the main one needs at least
+                        this fraction of the clustered reads, else it is
+                        treated as stutter (0 = off) [default: 0.25]
   --haplotag <STR>      haplotag for phasing e.g. HP [default: None]
   --meth-prob <FLOAT>   min methylation probability [default: 0.5]
   --methviz             write methylation-encoded sequence to VCF [default:
@@ -252,7 +268,12 @@ The number of bases beside the catalog interval to search for insertions that ma
 ### `--snp-dist`
 **Expects**: *INTEGER*<br>
 **Default**: *3000*<br>
-Maximum base pair (bp) distance from the flanks of the repeat locus to fetch SNPs from each read considered for phasing.
+Distance (bp) from the flanks of the repeat locus within which SNPs are used for the first phasing attempt. If the locus cannot be phased with these SNPs, phasing is retried with the wider `--snp-dist-max` window.
+
+### `--snp-dist-max`
+**Expects**: *INTEGER*<br>
+**Default**: *8000*<br>
+Distance (bp) from the flanks of the repeat locus for the second phasing attempt, used only when the first attempt with `--snp-dist` fails. Long reads often reach heterozygous SNPs beyond `--snp-dist`. A retry that splits a homopolymer into two alleles 1 bp apart is discarded (on SNP-phased reads such splits are mostly sequencing noise) and the locus is genotyped by allele length instead. `0`, or any value not larger than `--snp-dist`, disables the retry.
 
 ### `--snp-count`
 **Expects**: *INTEGER*<br>
@@ -282,6 +303,16 @@ Minimum combined fraction of supporting reads assigned to the two phased cluster
 **Expects**: *FLOAT*<br>
 **Default**: *0.2*<br>
 Minimum fraction of spanning reads supporting each cluster when validating SNP/HDBSCAN clustering. The parser default is 0.2 in both modes. KDE applies separate internal cutoffs, including a 0.15 cluster fraction; it does not use this option for every cutoff.
+
+### `--hp-stutter-frac`
+**Expects**: *FLOAT*<br>
+**Default**: *0.30*<br>
+Applies to homopolymer loci genotyped by allele length (no SNP phasing). When the two length clusters' most frequent lengths differ by 1 bp and the smaller cluster holds less than this fraction of the clustered reads, the smaller cluster is treated as stutter and the locus is called homozygous for the larger cluster. Clusters below `--cluster-frac` are already treated this way, so values at or below it have no effect. `0` turns the rule off.
+
+### `--stutter-frac`
+**Expects**: *FLOAT*<br>
+**Default**: *0.25*<br>
+Same rule as `--hp-stutter-frac` for all other motifs: applies when the two clusters' most frequent lengths differ by 1 bp or by one repeat unit. `0` turns the rule off.
 
 ### `--haplotag`
 **Expects**: *STRING*<br>

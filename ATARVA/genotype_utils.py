@@ -10,6 +10,40 @@ from ATARVA.sub_operation_utils import alt_sequence, calculate_methylation
 # NOTE: after genotyping and haplogrouping, before reporting the locus build the ALT sequence
 #       and calculate methylation level for the haplotypes
 
+# LocusData fields written by haplocluster_reads (saved and restored by the adaptive-window guard)
+PHASING_FIELDS = ('is_genotyped', 'skip_code', 'hap_read_sets', 'hap_alen_sets',
+                  'phase_mode', 'hap_category', 'n_phasing_snps', 'phasing_snp_quals')
+
+
+def phase_with_snps(cooper, locus_key):
+    """
+    SNP phasing with an adaptive window: try --snp-dist; if the locus is not phased and --snp-dist-max is larger,
+    retry with --snp-dist-max. A retry that splits a homopolymer into two alleles 1 bp apart is undone (such
+    splits are mostly sequencing noise on SNP-phased reads), so the locus goes to the length genotyper.
+
+    :param cooper:    Cooper object
+    :param locus_key: locus identifier string
+    :return:          minimum SNP position used for phasing, or -1
+    """
+    locus_data = cooper.cooper_loci_data[locus_key]
+    first      = cooper.args.snp_dist
+    wide       = max(first, cooper.args.snp_dist_max)
+
+    min_snp = haplocluster_reads(cooper, locus_key, first)
+    if locus_data.is_genotyped or wide == first:
+        return min_snp
+
+    saved   = {f: getattr(locus_data, f) for f in PHASING_FIELDS}
+    min_snp = haplocluster_reads(cooper, locus_key, wide)
+    if locus_data.is_genotyped and cooper.cooper_loci_info[locus_key].motif_length == 1:
+        lengths = [alt_sequence(locus_data.read_aseqs, sorted(h), cooper.args.amplicon, cooper.poa_aligner)[1]
+                   for h in locus_data.hap_read_sets]
+        if abs(lengths[0] - lengths[1]) == 1:
+            for f, v in saved.items(): setattr(locus_data, f, v)
+            return -1
+    return min_snp
+
+
 
 def analyse_genotype(cooper, locus_key):
     """
@@ -32,7 +66,7 @@ def analyse_genotype(cooper, locus_key):
         length_genotyper(cooper, locus_key)
         return
 
-    min_snp = haplocluster_reads(cooper, locus_key)
+    min_snp = phase_with_snps(cooper, locus_key)
 
     if not locus_data.is_genotyped: # if the loci has no significant snps
         if logger is not None:
@@ -53,7 +87,7 @@ def analyse_genotype(cooper, locus_key):
     if logger is not None:
         logger.debug('Method SNP phasing using %d SNPs', locus_data.n_phasing_snps, extra={'section': 'Genotyping'})
     if min_snp != -1:
-        snp_left_boundary = locus.start - cooper.args.snp_dist
+        snp_left_boundary = locus.start - max(cooper.args.snp_dist, cooper.args.snp_dist_max)
         min_idx = 0
         for each_spos in cooper.cooper_sorted_snps:
             if each_spos >= snp_left_boundary:

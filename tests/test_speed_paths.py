@@ -61,7 +61,7 @@ READS = list(range(10))
 
 
 def snp(alt_reads, ref_reads, qual=30, cov=None):
-    return SimpleNamespace(sub={"A": set(alt_reads)}, ref=set(ref_reads),
+    return SimpleNamespace(sub={"A": set(alt_reads)}, ref=set(ref_reads), unknown=set(),
                            qual={r: qual for r in READS},
                            cov=len(alt_reads) + len(ref_reads) if cov is None else cov)
 
@@ -101,7 +101,7 @@ def test_haplocluster_snp_selection(monkeypatch):
 
     monkeypatch.setattr(snp_utils, "qvalue_phasing", capture("qvalue"))
     monkeypatch.setattr(snp_utils, "merge_snpreadsets", capture("merge"))
-    assert snp_utils.haplocluster_reads(make_cooper(), "L") == 123
+    assert snp_utils.haplocluster_reads(make_cooper(), "L", DIST) == 123
 
     kept = [10_090, START - DIST + 1, END + DIST - 1]      # sorted by cov + max ALT cov (10+6, 10+5, 10+4)
     alleles = {

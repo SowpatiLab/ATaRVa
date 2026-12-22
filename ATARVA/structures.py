@@ -63,6 +63,7 @@ class ReadInfo:
     ref_snps:    set   = field(default_factory=set)
     dels:        set   = field(default_factory=list)
     no_snps:     SnpMask = SnpMask()
+    lowq_snps:   set   = field(default_factory=set)    # ALT bases below --snp-qual: neither ALT nor REF at these SNPs
     methylation: list  = field(default_factory=list)
     mean_qual:   int   = 0
     left_flank:  list  = field(default_factory=list)
@@ -154,6 +155,7 @@ class SNP:
     sub:  dict  = field(default_factory=dict)
     qual: dict  = field(default_factory=dict)
     ref:  set   = field(default_factory=set)
+    unknown: set = field(default_factory=set)   # reads with a low-quality ALT base here: counted in cov, no allele
 
 
 class ExtendedRead(pysam.AlignedSegment):

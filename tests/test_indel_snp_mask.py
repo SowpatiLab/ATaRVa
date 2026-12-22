@@ -107,7 +107,7 @@ def parse_alignment(mode, operations, snps, haploid=False, qual=30):
     read.right_flanks = [2]
     read.loci_data = {key: ReadLocusInfo()}
     cooper = SimpleNamespace(
-        haploid=haploid, args=SimpleNamespace(snp_qual=20, snp_dist=3000),
+        haploid=haploid, args=SimpleNamespace(snp_qual=20, snp_dist=3000, snp_dist_max=0),
         cooper_snp_data={}, cooper_sorted_snps=SortedList(),
         cooper_read_data={1: ReadInfo(start=100, end=read.ref_end)},
         cooper_loci_keys=[key],

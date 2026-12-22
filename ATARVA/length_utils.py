@@ -2,6 +2,8 @@ import warnings
 import numpy as np
 import stringzilla as sz
 
+from collections import Counter
+
 from sklearn.cluster   import KMeans
 from sklearn.mixture   import GaussianMixture
 from sklearn.neighbors import KernelDensity
@@ -219,6 +221,32 @@ def heterozygous_call(cooper, locus_key):
     write_heterozygous_call(cooper, locus_key)
 
     return [True, 10]
+
+
+def _modal_length(lengths):
+    """most frequent length; ties go to the shortest"""
+    counts = Counter(lengths)
+    top    = max(counts.values())
+    return min(alen for alen, n in counts.items() if n == top)
+
+
+def is_stutter_split(motif_length, c1_lengths, c2_lengths, args):
+    """
+    True if two length clusters look like one allele plus stutter: their modal lengths differ by 1 bp or by
+    one repeat unit, and the minor cluster holds less than T of the clustered reads
+    (T = args.hp_stutter_frac for homopolymers, args.stutter_frac otherwise; 0 disables).
+
+    :param motif_length: motif length of the locus
+    :param c1_lengths:   allele lengths of the reads in cluster 1
+    :param c2_lengths:   allele lengths of the reads in cluster 2
+    :param args:         parsed arguments
+    :return:             bool
+    """
+    T = args.hp_stutter_frac if motif_length == 1 else args.stutter_frac
+    n1, n2 = len(c1_lengths), len(c2_lengths)
+    if not min(n1, n2) / (n1 + n2) < T:
+        return False
+    return abs(_modal_length(c1_lengths) - _modal_length(c2_lengths)) in (1, motif_length)
 
 
 def compute_cluster_cutoff(minor_cluster, major_cluster):
@@ -599,7 +627,11 @@ def length_genotyper_hdbscan(cooper, locus_key):
         elif len(c2_idx) < min_cluster_size <= len(c1_idx):
             min_cluster_size = compute_cluster_cutoff(c2_lengths, c1_lengths)
 
-    _assign_genotype(cooper, locus_key, locus_data, c1_idx, c2_idx, 
+        # one-unit stutter: a small minor cluster next to the major allele is not a second allele
+        if not cooper.haploid and is_stutter_split(locus.motif_length, c1_lengths, c2_lengths, cooper.args):
+            min_cluster_size = max(min_cluster_size, min(len(c1_idx), len(c2_idx)) + 1)
+
+    _assign_genotype(cooper, locus_key, locus_data, c1_idx, c2_idx,
                      c1_lengths, c2_lengths, hap_read_sets, min_cluster_size)
 
 

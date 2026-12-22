@@ -57,7 +57,7 @@ def record_ref_snps(cooper, new_reads, locus_start, locus_end):
     :return: None (updates the cooper.cooper_snp_data in place)
     """
 
-    snp_dist  = cooper.args.snp_dist
+    snp_dist  = max(cooper.args.snp_dist, cooper.args.snp_dist_max)   # widest window phasing may use
     snp_start = locus_start - snp_dist
     snp_end   = locus_end + snp_dist
 
@@ -84,22 +84,23 @@ def record_ref_snps(cooper, new_reads, locus_start, locus_end):
 
         alt_snps = read.snps
         dels     = read.dels
+        lowq     = read.lowq_snps     # low-quality ALT here: the read covers the SNP but its allele is unknown
 
         if dels:
             for pos in candidates:
                 if pos not in alt_snps and bisect_right(dels, pos) % 2 == 0:
                     d = snp_data[pos]
-                    d.ref.add(read_index)
+                    (d.unknown if pos in lowq else d.ref).add(read_index)
                     d.cov += 1
-                    read.ref_snps.add(pos)
+                    read.ref_snps.add(pos)    # recorded (REF or unknown)
         else:
             # no deletions: skip the bisect entirely
             for pos in candidates:
                 if pos not in alt_snps:
                     d = snp_data[pos]
-                    d.ref.add(read_index)
+                    (d.unknown if pos in lowq else d.ref).add(read_index)
                     d.cov += 1
-                    read.ref_snps.add(pos)
+                    read.ref_snps.add(pos)    # recorded (REF or unknown)
 
 
 def inrepeat_ins(near_by_loci, ins_rpos, sorted_ins_rpos):

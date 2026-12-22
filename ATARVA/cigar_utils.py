@@ -134,7 +134,9 @@ def parse_cigar(cooper, read):
                     sub_nuc  = query_sequence[sub_pos]
                     sub_qual = qquals[qpos + sub_pos]
                     sub_pos  = rpos + sub_pos
-                    if sub_qual < snp_qual_cutoff: continue
+                    if sub_qual < snp_qual_cutoff:
+                        cooper_read_data[read_index].lowq_snps.add(sub_pos)   # low-quality ALT: unknown, not REF
+                        continue
 
                     cooper_read_data[read_index].snps.add(sub_pos)
                     if sub_pos not in snp_data:
@@ -168,7 +170,9 @@ def parse_cigar(cooper, read):
                         continue
                     sub_nuc  = qseq[qpos + offset]
                     sub_qual = qquals[qpos + offset]
-                    if sub_qual >= snp_qual_cutoff:
+                    if sub_qual < snp_qual_cutoff:
+                        cooper_read_data[read_index].lowq_snps.add(sub_pos)   # low-quality ALT: unknown, not REF
+                    else:
                         cooper_read_data[read_index].snps.add(sub_pos)
                         if sub_pos not in snp_data:
                             snp_data[sub_pos] = SNP(cov = 1, sub = { sub_nuc: {read_index} }, qual={ read_index: sub_qual })

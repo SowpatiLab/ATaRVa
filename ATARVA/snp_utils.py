@@ -1,12 +1,13 @@
 import numpy as np
 from bisect import bisect_left, bisect_right
 
-def haplocluster_reads(cooper, locus_key):
+def haplocluster_reads(cooper, locus_key, snp_dist):
     """
     cluster reads into haplotypes using SNP allele information.
 
     :param cooper:      cooper object
     :param locus_key:   locus key
+    :param snp_dist:    max distance of a phasing SNP from the locus
     :return:            minimum SNP position used for clustering, or -1 if clustering fails
     """
 
@@ -21,13 +22,14 @@ def haplocluster_reads(cooper, locus_key):
         relevant_snps |= (cooper.cooper_read_data[rindex].snps)
     relevant_snps = sorted(relevant_snps)
     # window (start - snp_dist, end + snp_dist), bounds excluded
-    lo = bisect_right(relevant_snps, locus.start - cooper.args.snp_dist)
-    hi = bisect_left(relevant_snps, locus.end + cooper.args.snp_dist)
+    lo = bisect_right(relevant_snps, locus.start - snp_dist)
+    hi = bisect_left(relevant_snps, locus.end + snp_dist)
     snp_info = cooper.cooper_snp_data
     relevant_snps = [x for x in relevant_snps[lo:hi] if x in snp_info and snp_info[x].cov >= 3]
 
     relevant_snp_data = {}
     alt_snp_cov = {}
+    pos_depth   = {}    # reads with a called allele + reads with a low-quality (unknown) ALT: used by the coverage gates
     for pos in relevant_snps:
         qual_check = False
         snp_data = cooper.cooper_snp_data[pos]
@@ -61,20 +63,20 @@ def haplocluster_reads(cooper, locus_key):
         if len(ref_reads) > 0:
             relevant_snp_data[pos]['alleles']['r'] = ref_reads
             relevant_snp_data[pos]['cov']         += len(ref_reads)
+        pos_depth[pos] = relevant_snp_data[pos]['cov'] + len(snp_data.unknown.intersection(locus_reads))
 
-    del_positions = list(filter(lambda x: relevant_snp_data[x]['cov'] < 5, relevant_snp_data.keys()))
+    del_positions = list(filter(lambda x: pos_depth[x] < 5, relevant_snp_data.keys()))
 
     for pos in del_positions:
         del relevant_snp_data[pos]
-    ordered_snp_on_cov = sorted(relevant_snp_data.keys(), key = lambda item : relevant_snp_data[item]['cov'] + alt_snp_cov[item], reverse = True)
+    ordered_snp_on_cov = sorted(relevant_snp_data.keys(), key = lambda item : pos_depth[item] + alt_snp_cov[item], reverse = True)
 
     sig_snp_data    = {}
     ordered_sig_snps = []
 
     for pos in ordered_snp_on_cov:
         snp_data  = relevant_snp_data[pos]
-        pos_cov   = snp_data['cov']
-        if pos_cov < 0.6 * locus_cov: break
+        if pos_depth[pos] < 0.6 * locus_cov: break
         ordered_sig_snps.append(pos)
         sig_snp_data[pos] = { 'cov': snp_data['cov'], 'alleles': snp_data['alleles'], 'qual': snp_data['qual'] }
 
@@ -90,7 +92,7 @@ def haplocluster_reads(cooper, locus_key):
             for pos in ordered_snp_on_cov:
                 snp_data  = relevant_snp_data[pos]
                 pos_cov   = snp_data['cov']
-                if pos_cov < 0.6 * locus_cov: break
+                if pos_depth[pos] < 0.6 * locus_cov: break
 
                 # count alleles where read fraction is within threshold bounds
                 balanced_alleles = sum(
