@@ -57,21 +57,25 @@ def bam_check(path, aln_format, fasta):
         sys.exit(1)
 
 
-def tabix_check(path):
+def tabix_check(path, contigs=None):
     """
-    checks file existence and format of tabix file
+    Validate a tabix file and check that it indexes the requested contigs.
 
-    :param path: path to tabix file
+    :param path: path to the tabix file
+    :param contigs: list of contigs to check for in the index
     """
+
     try:
-        t = pysam.TabixFile(path)
-        t.close()
+        with pysam.TabixFile(path) as tbx:
+            missing = sorted(set(contigs) - set(tbx.contigs)) if contigs else []
     except (FileNotFoundError, ValueError, OSError) as e:
         print(f"Error: {path} is not a valid tabix file. {str(e)}", file=sys.stderr)
         sys.exit(1)
     except Exception as e:
         print("An unexpected error occurred:", str(e), file=sys.stderr)
         sys.exit(1)
+    if missing:
+        sys.exit(f"Error: contigs missing from the tabix index for {path}: {', '.join(missing)}")
 
 
 def check_alnfile(bamfile, args):
