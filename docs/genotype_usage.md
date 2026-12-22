@@ -225,7 +225,7 @@ Specify the chromosome(s) for genotyping; repeat loci on all other chromosomes w
 ### `--karyotype`
 **Expects**: *STRING*<br>
 **Default**: *XX*<br>
-Supply one `XX` or `XY` value per alignment file, in the same order as `--bam`. For `XY` samples, contigs named `X`, `Y`, `chrX`, or `chrY` are treated as haploid during length genotyping.
+Supply one `XX` or `XY` value per alignment file, in the same order as `--bam`. For `XY` samples, contigs named `X`, `Y`, `chrX`, or `chrY`, `chrX_*` or `chrY_*` are treated as haploid during length genotyping.
 
 ### `--map-qual`
 **Expects**: *INTEGER*<br>

@@ -58,9 +58,7 @@ Use Python **3.10–3.12**, matching the package's supported Python range.
 
 The bundled Smith–Waterman library targets macOS 10.13 or later on Intel and
 macOS 11 or later on Apple Silicon. Python and its dependencies may require a
-newer macOS version. 
-
-Linux library and can also be built on ARM64.
+newer macOS version. Linux library can be built on ARM64.
 
 ### Docker installation
 Build from the repository root, containing `Dockerfile`, `pyproject.toml`, and
