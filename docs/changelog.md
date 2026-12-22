@@ -33,6 +33,7 @@
 * Reported locus-based progress across workers, fixed duplicate progress increments, and improved worker-failure and invalid-input reporting.
 * Updated the Docker build to use Python 3.12, install the local checkout and native SSW library, and run build-time smoke checks. Added GNU autotools for ARM64 Parasail source builds and verified native Parasail alignment during the build.
 * Aligned installation metadata with Python 3.10–3.12 and pinned StringZilla to 3.12.6 in the Conda environment.
+* Built a universal macOS wheel with a Smith–Waterman library targeting macOS 10.13 on Intel and 11.0 on Apple Silicon.
 * Updated CLI help and usage guides for flags, amplicon defaults, VCF fields, and output paths. Documented SAM regional-fetch limitations and Docker prerequisites, data mounts, and index files. Corrected README links, image names, and command examples.
 
 Historical entries below describe behavior at the time of each release;

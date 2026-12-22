@@ -14,6 +14,7 @@ from ATARVA.version       import __version__
 from ATARVA.baseline      import Cooper, init_shared_progress
 from ATARVA.readers       import check_alnfile
 from ATARVA.vcf_writer    import set_info_mp_cutoff
+from ATARVA.genotype_utils import contig_ploidy
 
 # --- Constants ---
 FORMAT_MAP = {
@@ -51,7 +52,7 @@ def genotype_parser(subparsers):
     opt.add_argument('-o', '--vcf',      metavar='<FILE>', default='',    help='output VCF filename; with multiple samples, create a directory (use the filename stem if a suffix is given) [default: {input_bam_stem}.vcf in the working directory]')
     opt.add_argument('--aln-format',     metavar='<STR>',  default='bam', help='alignment format [bam | cram] [default: bam]; convert SAM to indexed BAM first')
     opt.add_argument('--contigs',        nargs='+',        help='contigs to genotype e.g. chr1 chr12 [default: all]')
-    opt.add_argument('--karyotype',      metavar='<STR>',  nargs='+', help='sample karyotypes e.g. XY XX [default: all XX]; use XY for haploid samples; the number of karyotypes and order must match the --bam order')
+    opt.add_argument('--karyotype',      metavar='<STR>',  nargs='+', help='one XX or XY per BAM in --bam order (case-insensitive) [default: all XX]')
 
     # Read filtering
     opt.add_argument('--map-qual',       metavar='<INT>',   type=int,   default=5,    help='minimum mapping quality [default: 5]')
@@ -95,6 +96,31 @@ def genotype_parser(subparsers):
         sys.exit()
 
     parser.set_defaults(func=genotype_run)
+
+
+def parse_karyotypes(values, sample_count):
+    """Return one XY flag per input alignment, defaulting to XX."""
+    if values is None:
+        return [False] * sample_count
+    if len(values) != sample_count:
+        sys.exit(f'Error: --karyotype requires one value per --bam input '
+                 f'(expected {sample_count}, received {len(values)}).')
+
+    flags = []
+    for index, value in enumerate(values, start=1):
+        label = value.upper()
+        if label not in ('XX', 'XY'):
+            sys.exit(f'Error: invalid --karyotype {value!r} for sample {index}. Expected XX or XY.')
+        flags.append(label == 'XY')
+    return flags
+
+
+def count_loci(tbx, contigs):
+    """Count loci on the contigs selected for this sample."""
+    total_loci = 0
+    for contig in contigs:
+        total_loci += sum(1 for _ in tbx.fetch(contig))
+    return total_loci
 
 
 def splitregions_density(tbx, contigs, total_loci, threads, read_size, flank):
@@ -256,6 +282,8 @@ def genotype_run(args) -> None:
     """
     start_time = ti.default_timer()
 
+    args.karyotype = parse_karyotypes(args.karyotype, len(args.bam))
+
     # --- file validation ---
     fasta_check(args.fasta)
     tabix_check(args.regions)
@@ -285,25 +313,12 @@ def genotype_run(args) -> None:
     base_output = resolve_output_path(args.vcf) if output_dir is None else str(output_dir)
 
     # --- tabix region processing ---
-    tbx = pysam.Tabixfile(args.regions)
     if not args.contigs:
+        tbx = pysam.Tabixfile(args.regions)
         args.contigs = sorted(tbx.contigs)
-        total_loci   = sum(1 for _ in tbx.fetch())
+        tbx.close()
     else:
         args.contigs = sorted(args.contigs)
-        total_loci   = sum(1 for c in args.contigs for _ in tbx.fetch(c))
-
-    if total_loci < args.threads:
-        args.threads = 1
-
-    tbx.close()
-
-    # --- karyotype setup ---
-    args.karyotype = (
-        [k == 'XY' for k in args.karyotype]
-        if args.karyotype
-        else [False] * len(args.bam)
-    )
 
     # --- mode defaults ---
     if args.max_reads is None:
@@ -332,8 +347,13 @@ def genotype_run(args) -> None:
         print(f'Processing sample: {sample_name}\n', file=sys.stderr)
 
         AVG_READ = check_alnfile(bam_file, args)
-        tbx = pysam.Tabixfile(args.regions)
-        fetcher = splitregions_density(tbx, args.contigs, total_loci, args.threads, AVG_READ, args.flank)
+        tbx   = pysam.Tabixfile(args.regions)
+        is_xy = args.karyotype[sample_idx]
+        sample_contigs = [c for c in args.contigs if contig_ploidy(c, is_xy) > 0]
+        total_loci = count_loci(tbx, sample_contigs)
+        threads    = args.threads
+        if total_loci < args.threads: threads = 1
+        fetcher = splitregions_density(tbx, sample_contigs, total_loci, threads, AVG_READ, args.flank)
         tbx.close()
 
         # resolve per-sample output path
@@ -343,7 +363,7 @@ def genotype_run(args) -> None:
             out_file = base_output or sample_name
 
         # --- multithreaded ---
-        if args.threads > 1:
+        if threads > 1:
             all_success = True
             errors      = []
 
@@ -362,11 +382,11 @@ def genotype_run(args) -> None:
                     errors.append(str(e))
                     print(f'Worker failed: {e}', file=sys.stderr)
 
-                with ProcessPoolExecutor(max_workers=args.threads, initializer=init_shared_progress,
+                with ProcessPoolExecutor(max_workers=threads, initializer=init_shared_progress,
                                          initargs=(progress,)) as ex:
                     futures = {
                         ex.submit(worker_init, bam_file, fetcher[i], args, out_file, sample_idx, i): i
-                        for i in range(args.threads)
+                        for i in range(threads)
                     }
                     pending = set(futures)
 
@@ -402,7 +422,7 @@ def genotype_run(args) -> None:
 
             # ── only concat if all threads succeeded ─────────────────────────
             if all_success:
-                concat_thread_outputs(out_file, args.threads, debug=args.debug_mode, detailed=args.detailed)
+                concat_thread_outputs(out_file, threads, debug=args.debug_mode, detailed=args.detailed)
             else:
                 print(f'Skipping concat — {len(errors)} worker error(s):',
                     file=sys.stderr)

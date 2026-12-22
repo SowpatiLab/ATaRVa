@@ -45,6 +45,16 @@ def phase_with_snps(cooper, locus_key):
 
 
 
+def contig_ploidy(contig: str, is_xy: bool) -> int:
+    """Treat underscore-suffixed contigs like their parent chromosome."""
+    name = contig.partition('_')[0].upper()
+    if name in ('Y', 'CHRY'):
+        return 1 if is_xy else 0
+    if name in ('X', 'CHRX') and is_xy:
+        return 1
+    return 2
+
+
 def analyse_genotype(cooper, locus_key):
     """
     genotype the locus based on the read data
