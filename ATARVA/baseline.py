@@ -323,7 +323,7 @@ class Cooper:
 
         softclip_mode   = False
         if self.args.use_softclip or self.args.amplicon: softclip_mode = True
-        max_left_rescue = DROP_DISTANCE if softclip_mode else 0
+        max_left_rescue = DROP_DISTANCE - 1 if softclip_mode else 0
 
         with PysamWarningCapture(os.devnull):   # warnings from pysam/htslib are redirected /dev/null
             for raw_read in self.bam.fetch(chrom, region_start, region_end):
@@ -358,9 +358,9 @@ class Cooper:
                 start_softclip = end_softclip = 0
                 if raw_cigar[0][0]  == 4 and softclip_mode: start_softclip = raw_cigar[0][1]
                 if raw_cigar[-1][0] == 4 and softclip_mode: end_softclip   = raw_cigar[-1][1]
-                oversized_clip = start_softclip > DROP_DISTANCE or end_softclip > DROP_DISTANCE
+                oversized_clip = max(start_softclip, end_softclip) >= DROP_DISTANCE
                 if oversized_clip:
-                    # when either of softclips exceeds the DROP_DISTANCE, sticks to fetching between original coordinates
+                    # Keep skipped clips out of the candidate and eviction window.
                     fetch_start, fetch_end = raw_read.reference_start, raw_read.reference_end
                 else:
                     fetch_start = max(0, raw_read.reference_start - start_softclip)
@@ -476,7 +476,7 @@ class Cooper:
                     # check if the locus is outside the read's reference boundaries check if it's in the softclipped region
                     softclip_result = None
                     if softclip_mode and locus_start - self.args.flank < read.ref_start and \
-                        (start_softclip <= DROP_DISTANCE and end_softclip <= DROP_DISTANCE):
+                        (start_softclip < DROP_DISTANCE and end_softclip < DROP_DISTANCE):
                         if sa_alignments is not None:
                             for sa_read in sa_alignments[:-1]:
                                 # Checking if any of the upstream supplementary alignments cover the locus with flanks

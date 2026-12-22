@@ -13,7 +13,7 @@ def _cooper(snp_dist=3000, snp_dist_max=8000, motif_length=1):
                                  phase_mode=None, hap_category=None, n_phasing_snps=0, phasing_snp_quals=None,
                                  read_aseqs={i: ("A" * 20,) for i in range(6)})
     args = SimpleNamespace(snp_dist=snp_dist, snp_dist_max=snp_dist_max, amplicon=False)
-    return SimpleNamespace(args=args, haploid=False, cooper_loci_info={"k": locus}, cooper_loci_data={"k": locus_data},
+    return SimpleNamespace(args=args, haploid=False, logger=None, cooper_loci_info={"k": locus}, cooper_loci_data={"k": locus_data},
                            poa_aligner=None, cooper_sorted_snps=[], cooper_snp_data={})
 
 

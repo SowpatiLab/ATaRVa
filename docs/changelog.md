@@ -13,7 +13,7 @@
 * Replaced the abPOA sequence-length cutoff with a per-allele memory estimate. Estimates above 8 GiB trigger a majority consensus from reads of the selected median length. Workers share a lock for POA estimates of at least 1 GiB and keep the separate 8-million-cell threshold for using temporary aligners.
 * Fixed a native SSW query-profile memory leak and added a Parasail fallback when traceback buffer sizing or alignment scores could exceed SSW's integer limits.
 * Raised the estimated SSW traceback threshold for acquiring the shared alignment lock to 1 GiB.
-* Limited the genotyping and read-retention window to the aligned reference span when either terminal soft clip exceeds 30 kb. Debug logging streams potentially affected loci separately.
+* Limited the genotyping and read-retention window to the aligned reference span when either terminal soft clip is 30 kb or longer. Debug logging streams potentially affected loci separately.
 * Reduced supplementary-alignment cache memory by retaining alignment coordinates and CIGAR, keeping an original BAM record only when it can supply the full query for stitching, and parsing modified bases when needed.
 * Stored indel-related SNP exclusions as merged intervals so memory scales with the number of intervals, even for long deletions.
 * Switched flank insertion fit checks to Parasail. Insertions over 30 kb are assigned to the first candidate repeat in catalog order without alignment, and the assignment is recorded in the debug log.
