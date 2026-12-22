@@ -3,7 +3,7 @@ from types import SimpleNamespace
 import pytest
 
 from ATARVA.genotype import genotype_run, parse_karyotypes
-from ATARVA.ploidy import contig_ploidy
+from ATARVA.genotype_utils import contig_ploidy
 
 
 @pytest.mark.parametrize("names,xx,xy", [
