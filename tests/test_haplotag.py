@@ -3,6 +3,7 @@
 Builds a tiny synthetic reference (one CAG repeat locus) and a BAM with HP/PS-tagged reads,
 runs the pipeline into tmp_path and checks the freshly written VCF record.
 """
+import argparse
 import random
 import subprocess
 import sys
@@ -10,6 +11,9 @@ from pathlib import Path
 
 import pysam
 import pytest
+
+from ATARVA.baseline import Cooper
+from ATARVA.genotype import genotype_parser, genotype_run
 
 CORE = Path(__file__).resolve().parent.parent / "ATARVA" / "core.py"
 
@@ -54,17 +58,17 @@ def make_read(name, start, expanded, hp=None, ps=None, qual=30):
     return a
 
 
-def build_inputs(tmp_path, reads):
+def build_inputs(tmp_path, reads, chrom="chrT"):
     fa = tmp_path / "ref.fa"
-    fa.write_text(f">chrT\n{REF_SEQ}\n")
+    fa.write_text(f">{chrom}\n{REF_SEQ}\n")
     pysam.faidx(str(fa))
 
     bed = tmp_path / "loci.bed"
-    bed.write_text(f"chrT\t{REPEAT_START}\t{REPEAT_END}\t{MOTIF}\t{len(MOTIF)}\n")
+    bed.write_text(f"{chrom}\t{REPEAT_START}\t{REPEAT_END}\t{MOTIF}\t{len(MOTIF)}\n")
     bed_gz = pysam.tabix_index(str(bed), preset="bed", force=True)
 
     unsorted = tmp_path / "unsorted.bam"
-    header = {"HD": {"VN": "1.6", "SO": "unsorted"}, "SQ": [{"SN": "chrT", "LN": len(REF_SEQ)}]}
+    header = {"HD": {"VN": "1.6", "SO": "unsorted"}, "SQ": [{"SN": chrom, "LN": len(REF_SEQ)}]}
     with pysam.AlignmentFile(str(unsorted), "wb", header=header) as out:
         for r in reads:
             out.write(r)
@@ -135,3 +139,38 @@ def test_no_haplotag_flag_ignores_tags(tmp_path):
     s = run_atarva(tmp_path, phased_reads(10, 10), [])
     assert s["PS"] == "."
     assert sorted(int(x) for x in s["AL"].split(",")) == [30, 42]
+
+
+@pytest.mark.parametrize("chrom", ["chrX", "chrY"])
+def test_haploid_haplotag_call_counts_as_genotyped(tmp_path, monkeypatch, chrom):
+    """Both HP groups share a PS, but XY sex chromosomes should call only the major allele."""
+    fa, bed, bam = build_inputs(tmp_path, phased_reads(12, 8), chrom)
+    output = tmp_path / "out.vcf"
+    parser = argparse.ArgumentParser()
+    genotype_parser(parser.add_subparsers())
+    args = parser.parse_args([
+        "genotype", "-f", str(fa), "-b", str(bam), "-r", str(bed),
+        "-o", str(output), "-t", "1", "--karyotype", "XY", "--haplotag", "HP",
+    ])
+
+    # The VCF can be written even if locus_processor returns zero.
+    results = []
+    process = Cooper.locus_processor
+
+    def record_result(self):
+        result = process(self)
+        results.append(result)
+        return result
+
+    monkeypatch.setattr(Cooper, "locus_processor", record_result)
+    genotype_run(args)
+
+    assert results == [1]
+    with pysam.VariantFile(str(output)) as vcf:
+        record, = vcf
+        assert record.chrom == chrom
+        assert record.info["AN"] == 1
+        sample = record.samples[0]
+        assert sample["GT"] == (1,)
+        assert sample["AL"] == (EXP_UNITS * len(MOTIF),)
+        assert sample["PS"] is None
