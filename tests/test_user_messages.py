@@ -1,5 +1,6 @@
 """User-facing diagnostics and README generation should match their documented behavior."""
 import argparse
+import gzip
 import shlex
 from pathlib import Path
 from types import SimpleNamespace
@@ -77,4 +78,5 @@ def test_each_sample_has_its_own_debug_log(tmp_path, empty_inputs, monkeypatch):
     for index in range(2):
         output = tmp_path / f"sample{index}"
         Cooper(str(bam), [("chr1", (100, 120), (100, 120))], args, str(output), index, 0)
-        assert output.with_name(output.name + "_debug.log").read_text() == f"DEBUG - sample_idx={index}\n"
+        with gzip.open(output.with_name(output.name + "_debug.log.gz"), "rt") as log:
+            assert log.read().strip().splitlines() == ["=== Diagnostics ===", f"sample_idx={index}"]

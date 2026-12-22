@@ -1,4 +1,5 @@
 """Multiple samples must receive distinct files in an automatically created directory."""
+import gzip
 import os
 import shutil
 import subprocess
@@ -77,10 +78,51 @@ def test_multiple_bams_write_separate_outputs(tmp_path, empty_inputs, output_arg
         with pysam.VariantFile(str(directory / f"{name}.vcf")) as vcf:
             assert list(vcf.header.samples) == [name]
             assert [(r.chrom, r.info["START"], r.stop) for r in vcf] == loci
-        assert (directory / f"{name}_debug.log").exists()
-        assert (directory / f"{name}_reads.tsv").read_text().startswith("#CHROM\tSTART\tEND")
+        assert (directory / f"{name}_debug.log.gz").exists()
+        with gzip.open(directory / f"{name}_reads.tsv.gz", "rt") as report:
+            header, = report.read().splitlines()
+        assert header.startswith("#CHROM\tSTART\tEND\t")
     if output_arg == "batch.vcf":
         assert not (tmp_path / "batch.vcf").exists()
+
+
+def test_xx_skips_y_contigs_per_sample(tmp_path):
+    retained = {"chr1", "chrX", "chrUn_Ylike", "NC_000023.11"}
+    y_contigs = {"chrY", "Y", "CHRY", "y", "chrY_KI270740v1_random", "NC_000024.10",
+                 "CM000686", "NC_060948.1", "CP086569.2"}
+    contigs = sorted(retained | y_contigs)
+    fasta = tmp_path / "ref.fa"
+    fasta.write_text("".join(f">{name}\n{'A' * 50}\n" for name in contigs))
+    pysam.faidx(str(fasta))
+    bed = tmp_path / "catalog.bed"
+    bed.write_text("".join(f"{name}\t10\t20\tA\n" for name in contigs))
+    regions = pysam.tabix_index(str(bed), preset="bed")
+
+    bams = []
+    for sample in ("first", "second"):
+        bam = str(tmp_path / f"{sample}.bam")
+        header = {"HD": {"SO": "coordinate"}, "SQ": [{"SN": name, "LN": 50} for name in contigs]}
+        with pysam.AlignmentFile(bam, "wb", header=header):
+            pass
+        pysam.index(bam)
+        bams.append(bam)
+
+    cli = [sys.executable, "-m", "ATARVA.core", "genotype", "-f", str(fasta), "-r", regions, "--gvcf", "-t", "5"]
+    output = tmp_path / "results"
+    run = subprocess.run([*cli, "-b", *bams, "-o", str(output), "--karyotype", "XX", "XY"],
+                         cwd=ROOT, capture_output=True, text=True)
+    assert run.returncode == 0, run.stderr
+    assert "Skipping chromosome Y contigs for XX sample first" in run.stderr
+    for sample, expected in (("first", retained), ("second", set(contigs))):
+        with pysam.VariantFile(str(output / f"{sample}.vcf")) as vcf:
+            assert {r.contig for r in vcf} == expected
+
+    y_only = tmp_path / "y_only.vcf"
+    run = subprocess.run([*cli, "-b", bams[0], "-o", str(y_only), "--contigs", "chrY"],
+                         cwd=ROOT, capture_output=True, text=True)
+    assert run.returncode == 0, run.stderr
+    with pysam.VariantFile(str(y_only)) as vcf:
+        assert list(vcf) == []
 
 
 def test_duplicate_sample_names_preserve_existing_output(tmp_path, empty_inputs):

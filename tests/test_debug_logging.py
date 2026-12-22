@@ -1,4 +1,5 @@
 """Check actual debug-log names and locus entries through the genotyping CLI."""
+import gzip
 import os
 import shutil
 import subprocess
@@ -8,12 +9,13 @@ from pathlib import Path
 import pysam
 import pytest
 
+from ATARVA import baseline, consensus, core
 from test_haplotag import build_inputs, make_read, phased_reads
 
 
 ROOT = Path(__file__).resolve().parent.parent
-EXPECTED_LINES = {
-    f"DEBUG - chrT:{start}-{end}-CAG;Larger_ins=0;Partial_ins=0;Complete_ins=0"
+EXPECTED_LOCI = {
+    f"--- Locus chrT:{start}-{end}-CAG ---"
     for start, end in [(1000, 1006), (1024, 1030)]
 }
 
@@ -39,13 +41,18 @@ def run_genotype(tmp_path, fasta, regions, bams, extra):
     assert result.returncode == 0, result.stderr
 
 
+def read_log(path):
+    with gzip.open(path, 'rt', encoding='utf-8') as log:
+        return log.read()
+
+
 @pytest.mark.parametrize("multiple, threads, output, expected", [
-    (False, 1, None, ["reads_debug.log"]),
-    (False, 1, "custom.vcf", ["custom_debug.log"]),
-    (False, 2, "custom.vcf", ["custom_debug.log"]),
-    (False, 1, "results/", ["results/reads_debug.log"]),
-    (True, 1, "cohort.vcf", ["cohort/first_debug.log", "cohort/second_debug.log"]),
-    (True, 2, "cohort.vcf", ["cohort/first_debug.log", "cohort/second_debug.log"]),
+    (False, 1, None, ["reads_debug.log.gz"]),
+    (False, 1, "custom.vcf", ["custom_debug.log.gz"]),
+    (False, 2, "custom.vcf", ["custom_debug.log.gz"]),
+    (False, 1, "results/", ["results/reads_debug.log.gz"]),
+    (True, 1, "cohort.vcf", ["cohort/first_debug.log.gz", "cohort/second_debug.log.gz"]),
+    (True, 2, "cohort.vcf", ["cohort/first_debug.log.gz", "cohort/second_debug.log.gz"]),
 ])
 def test_debug_log_names_and_contents(tmp_path, debug_inputs, multiple, threads, output, expected):
     fasta, regions, bam = debug_inputs
@@ -62,19 +69,28 @@ def test_debug_log_names_and_contents(tmp_path, debug_inputs, multiple, threads,
     for name in expected:
         path = tmp_path / name
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text("stale log entry\n")
+        with gzip.open(path, "wt") as log:
+            log.write("stale log entry\n")
 
     extra = ["--debug-mode", "--threads", str(threads)]
     if output is not None:
         extra += ["-o", output]
     run_genotype(tmp_path, fasta, regions, bams, extra)
 
-    assert {str(path.relative_to(tmp_path)) for path in tmp_path.rglob("*debug*.log")} == set(expected)
+    assert {str(path.relative_to(tmp_path)) for path in tmp_path.rglob("*debug*.log*")} == set(expected)
     for name in expected:
-        lines = (tmp_path / name).read_text().splitlines()
-        assert len(lines) == len(EXPECTED_LINES)
-        assert set(lines) == EXPECTED_LINES
-        with pysam.VariantFile(str(tmp_path / name.replace("_debug.log", ".vcf"))) as vcf:
+        text = read_log(tmp_path / name)
+        assert "stale log entry" not in text
+        lines = text.splitlines()
+        loci = [line for line in lines if line.startswith("--- Locus")]
+        assert len(loci) == len(EXPECTED_LOCI)
+        assert set(loci) == EXPECTED_LOCI
+        assert text.count("[Flank insertions]\n    Larger insertions 0 | Partial 0 | Complete 0") == 2
+        assert text.count("[Read support]\n    Aligned overlaps after mapping and window filters 12") == 2
+        assert text.count("=== Skipped soft-clip processing ===\nNone.") == 1
+        assert text.count("=== Sample summary for ") == 1
+        assert "Loci in catalog selection 2 | Attempted 2 | Called 2 | Skipped 0" in text
+        with pysam.VariantFile(str(tmp_path / name.replace("_debug.log.gz", ".vcf"))) as vcf:
             for record in vcf:
                 assert record.samples[0]["RAL"] == ("6", ".", ".")
                 assert record.samples[0]["RAF"] == ("12", ".", ".")
@@ -83,11 +99,101 @@ def test_debug_log_names_and_contents(tmp_path, debug_inputs, multiple, threads,
 def test_no_debug_log_without_debug_mode(tmp_path, debug_inputs):
     fasta, regions, bam = debug_inputs
     run_genotype(tmp_path, fasta, regions, [bam], ["-o", "custom.vcf"])
-    assert not list(tmp_path.rglob("*.log"))
+    assert not list(tmp_path.rglob("*debug*.log*"))
     with pysam.VariantFile(str(tmp_path / "custom.vcf")) as vcf:
         histogram_fields = {"RAL", "RAF"}
         assert histogram_fields.isdisjoint(vcf.header.formats)
         assert all(histogram_fields.isdisjoint(record.format) for record in vcf)
+
+
+def test_poa_memory_skip_logs_locus(tmp_path, monkeypatch):
+    fasta, regions, bam = build_inputs(tmp_path, phased_reads(10, 10))
+    monkeypatch.setattr(consensus, "POA_SKIP_BYTES", 200_000)
+    monkeypatch.setattr(sys, "argv", [
+        "atarva", "genotype", "-f", str(fasta), "-r", str(regions), "-b", str(bam),
+        "--haplotag", "HP", "--debug-mode", "-o", str(tmp_path / "skip.vcf"),
+    ])
+    core.main()
+
+    lines = read_log(tmp_path / "skip_debug.log.gz").splitlines()
+    assert [line for line in lines if "skipped POA" in line] == [
+        "    H1 skipped POA because estimated DP memory (0.000353 GB) exceeds the limit (0.0002 GB). "
+        "Median-length consensus used 10 of 10 reads remaining after outlier filtering (median 42 bp)."
+    ]
+    assert "--- Locus chrT:1000-1030-CAG ---" in lines
+    assert "  [Consensus]" in lines
+
+
+def test_oversized_softclip_logs_candidates_outside_processing_window(tmp_path, monkeypatch):
+    reads = []
+    for clip_length in (29_999, 30_000, 30_001):
+        read = make_read(f"clip_{clip_length}", 1012, expanded=False)
+        read.query_sequence = "A" * clip_length + read.query_sequence
+        read.cigartuples = [(4, clip_length), *read.cigartuples]
+        read.query_qualities = pysam.qualitystring_to_array("?" * read.query_length)
+        reads.append(read)
+    right_clip = make_read("right_clip", 1013, expanded=False)
+    right_clip.query_sequence = right_clip.query_sequence[:7] + "A" * 30_000
+    right_clip.cigartuples = [(0, 7), (4, 30_000)]
+    right_clip.query_qualities = pysam.qualitystring_to_array("?" * right_clip.query_length)
+    right_clip.set_tag("MD", "7")
+    reads.append(right_clip)
+    fasta, _, bam = build_inputs(tmp_path, reads)
+    bed = tmp_path / "softclip_loci.bed"
+    bed.write_text("chrT\t1000\t1006\tCAG\t3\nchrT\t1006\t1012\tCAG\t3\nchrT\t1024\t1030\tCAG\t3\n")
+    regions = pysam.tabix_index(str(bed), preset="bed", force=True)
+    parsed_loci = {}
+    parse_cigar = baseline.parse_cigar
+
+    def capture_loci(cooper, read):
+        parsed_loci[read.query_name] = read.loci
+        return parse_cigar(cooper, read)
+
+    monkeypatch.setattr(baseline, "parse_cigar", capture_loci)
+    monkeypatch.setattr(sys, "argv", [
+        "atarva", "genotype", "-f", str(fasta), "-r", regions, "-b", str(bam),
+        "--flank", "0", "--debug-mode", "--use-softclip", "-o", str(tmp_path / "softclip.vcf"),
+    ])
+    core.main()
+
+    assert parsed_loci["clip_29999"] == [(1000, 1006), (1006, 1012), (1024, 1030)]
+    assert parsed_loci["clip_30000"] == parsed_loci["clip_30001"] == [(1024, 1030)]
+    assert "right_clip" not in parsed_loci
+
+    text = read_log(tmp_path / "softclip_debug.log.gz")
+    locus_blocks, softclips = text.split("=== Skipped soft-clip processing ===\n")
+    lines = softclips.split("=== Sample summary")[0].splitlines()
+    assert "Skipped soft-clip processing for read" not in locus_blocks
+    assert "[Flank rescue]" in locus_blocks
+    assert "Soft-clip skip entries 3" in text
+    assert [line for line in lines if "Skipped soft-clip processing" in line] == [
+        f"Skipped soft-clip processing for read clip_{length} "
+        f"(left clip {length} bp, right clip 0 bp, cutoff 30000 bp). "
+        "Potentially affected loci chrT:1000-1006-CAG, chrT:1006-1012-CAG"
+        for length in (30_000, 30_001)
+    ] + [
+        "Skipped soft-clip processing for read right_clip (left clip 0 bp, right clip 30000 bp, cutoff 30000 bp). "
+        "Potentially affected loci chrT:1024-1030-CAG"
+    ]
+
+
+def test_skipped_locus_without_vcf_record_is_logged_once(tmp_path, monkeypatch):
+    fasta, regions, bam = build_inputs(tmp_path, phased_reads(10, 10))
+
+    def fail_haplogroup(cooper, locus_key):
+        cooper.cooper_loci_data[locus_key].skip_code = 1
+
+    monkeypatch.setattr(baseline, "analyse_genotype", fail_haplogroup)
+    monkeypatch.setattr(sys, "argv", [
+        "atarva", "genotype", "-f", str(fasta), "-r", str(regions), "-b", str(bam),
+        "--debug-mode", "-o", str(tmp_path / "skipped.vcf"),
+    ])
+    core.main()
+
+    lines = read_log(tmp_path / "skipped_debug.log.gz").splitlines()
+    skipped, = [line for line in lines if "Skipped locus" in line]
+    assert skipped.startswith("    Skipped locus. Insufficient read support for a haplogroup")
+    assert "Loci in catalog selection 1 | Attempted 1 | Called 0 | Skipped 1" in lines
 
 
 def test_debug_allele_histograms_use_haplogroup_membership(tmp_path):
@@ -102,6 +208,14 @@ def test_debug_allele_histograms_use_haplogroup_membership(tmp_path):
         "--debug", "--haplotag", "HP", "--flank", "10", "-o", "histograms.vcf",
     ])
 
+    lines = read_log(tmp_path / "histograms_debug.log.gz").splitlines()
+    assert "    Method read haplotags" in lines
+    assert "    Called. Supporting reads by allele group 10, 10" in lines
+    assert [line for line in lines if "consensus length outliers" in line] == [
+        "    H1 removed 1 of 10 reads as consensus length outliers. "
+        "Removed reads hp1_reference_length (30 bp)"
+    ]
+
     with pysam.VariantFile(str(tmp_path / "histograms.vcf")) as vcf:
         for key in ("RAL", "RAF"):
             assert vcf.header.formats[key].number == 3
@@ -111,20 +225,31 @@ def test_debug_allele_histograms_use_haplogroup_membership(tmp_path):
         assert record.samples[0]["RAF"] == ("1-9", "10", "1-1")
 
 
-def test_debug_allele_histograms_for_failed_calls(tmp_path, debug_inputs):
+@pytest.mark.parametrize("gvcf", [False, True])
+def test_debug_allele_histograms_for_failed_calls(tmp_path, debug_inputs, gvcf):
     fasta, _, bam = debug_inputs
     bed = tmp_path / "failed_loci.bed"
     bed.write_text("chrT\t100\t106\tCAG\t3\nchrT\t1000\t1006\tCAG\t3\n")
     regions = pysam.tabix_index(str(bed), preset="bed", force=True)
-    run_genotype(tmp_path, fasta, regions, [bam], [
-        "--debug", "--gvcf", "--min-reads", "20", "-o", "failed.vcf",
-    ])
+    options = ["--debug", "--min-reads", "20", "-o", "failed.vcf"]
+    if gvcf:
+        options.append("--gvcf")
+    run_genotype(tmp_path, fasta, regions, [bam], options)
+
+    lines = read_log(tmp_path / "failed_debug.log.gz").splitlines()
+    assert {line for line in lines if "Skipped locus" in line} == {
+        "    Skipped locus. No usable reads reached genotyping.",
+        "    Skipped locus. Insufficient usable read support (locus depth 12, --min-reads 20).",
+    }
+    assert "Loci in catalog selection 2 | Attempted 1 | Called 0 | Skipped 2" in lines
 
     with pysam.VariantFile(str(tmp_path / "failed.vcf")) as vcf:
-        uncovered, low_depth = vcf
-        assert "FAIL" in uncovered.filter
-        assert uncovered.samples[0]["RAL"] == (".",)
-        assert uncovered.samples[0]["RAF"] == (".",)
+        if gvcf:
+            uncovered = next(vcf)
+            assert "FAIL" in uncovered.filter
+            assert uncovered.samples[0]["RAL"] == (".",)
+            assert uncovered.samples[0]["RAF"] == (".",)
+        low_depth, = vcf
         assert "LESS_READS" in low_depth.filter
         assert low_depth.samples[0]["RAL"] == (".", ".", "6")
         assert low_depth.samples[0]["RAF"] == (".", ".", "12")

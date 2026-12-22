@@ -1,4 +1,5 @@
 """Fatal input errors must exit non-zero and report on stderr; help screens still exit 0."""
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -14,12 +15,16 @@ BED = DATA / "test_region.bed.gz"
 
 
 def run(args, cwd):
-    return subprocess.run([sys.executable, str(CORE), *args], cwd=cwd, capture_output=True, text=True)
+    env = dict(os.environ, PYTHONPATH=os.pathsep.join([str(CORE.parent.parent), os.environ.get("PYTHONPATH", "")]))
+    return subprocess.run([sys.executable, "-m", "ATARVA.core", *args], cwd=cwd, env=env, capture_output=True, text=True)
 
 
-def genotype(tmp_path, fasta=FASTA, bam=BAM, bed=BED):
-    return run(["genotype", "-f", str(fasta), "-b", str(bam), "-r", str(bed),
-                "--vcf", str(tmp_path / "out.vcf")], tmp_path)
+def genotype(tmp_path, fasta=FASTA, bam=BAM, bed=BED, contigs=()):
+    args = ["genotype", "-f", str(fasta), "-b", str(bam), "-r", str(bed),
+            "--vcf", str(tmp_path / "out.vcf")]
+    if contigs:
+        args.extend(["--contigs", *contigs])
+    return run(args, tmp_path)
 
 
 def write_bam(path, sort_order):
@@ -48,6 +53,12 @@ def test_missing_bam(tmp_path):
 
 def test_missing_regions(tmp_path):
     assert_fatal(genotype(tmp_path, bed=tmp_path / "nofile.bed.gz"), tmp_path, "not a valid tabix file")
+
+
+def test_genotype_reports_all_missing_catalog_contigs(tmp_path):
+    result = genotype(tmp_path, contigs=("chr1", "chrMissingB", "chrMissingA"))
+    assert_fatal(result, tmp_path, f"contigs missing from the tabix index for {BED}: chrMissingA, chrMissingB")
+    assert "Traceback" not in result.stderr
 
 
 @pytest.mark.parametrize("sort_order, message", [

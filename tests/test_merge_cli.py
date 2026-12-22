@@ -11,6 +11,7 @@ import pytest
     (["GT", "DP"], ["chr2"], ["chr2"]),
     (["DP"], ["chr1", "chr2"], ["chr1", "chr2"]),
     (["GT,DP"], ["chr1,chr2"], ["chr1", "chr2"]),
+    (["DP"], ["chr1,chrMissingB,chrMissingA"], None),
 ])
 def test_merge_list_options(tmp_path, format_args, contig_args, expected_contigs):
     fasta = tmp_path / "ref.fa"
@@ -45,6 +46,12 @@ def test_merge_list_options(tmp_path, format_args, contig_args, expected_contigs
          "--format-keys", *format_args, "--contigs", *contig_args],
         cwd=Path(__file__).resolve().parent.parent, capture_output=True, text=True,
     )
+    if expected_contigs is None:
+        assert result.returncode != 0
+        assert f"contigs missing from the tabix index for {regions}: chrMissingA, chrMissingB" in result.stderr
+        assert "Traceback" not in result.stderr
+        assert not output.with_suffix(".vcf.gz").exists()
+        return
     assert result.returncode == 0, result.stderr
     assert output.with_suffix(".vcf.gz.tbi").exists()
     with pysam.VariantFile(str(output) + ".gz") as vcf:

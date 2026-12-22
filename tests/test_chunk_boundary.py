@@ -5,6 +5,7 @@ overlaps, not whichever loci happen to be open in the worker, and the per-read c
 not stop at the chunk end. Otherwise a SNP inside a locus that belongs to a neighbouring chunk leaks
 into phasing near chunk boundaries, and SN/GT change with -t.
 """
+import gzip
 import os
 import random
 import subprocess
@@ -93,10 +94,16 @@ def genotype(tmp_path, fa, bed, bam, threads):
     snp_count = len(FLANK_SNPS) + 2
     result = subprocess.run(
         [sys.executable, "-m", "ATARVA.core", "genotype", "-f", str(fa), "-b", str(bam), "-r", str(bed),
-         "-o", str(out), "-t", str(threads), "--snp-count", str(snp_count)],
+         "-o", str(out), "-t", str(threads), "--snp-count", str(snp_count), "--detailed"],
         cwd=REPO, capture_output=True, text=True, env={**os.environ, "PYTHONHASHSEED": "0"},
     )
     assert result.returncode == 0, result.stderr
+    with gzip.open(tmp_path / f"t{threads}_reads.tsv.gz", "rt") as report:
+        header, *rows = report.read().splitlines()
+    assert header.startswith("#CHROM\tSTART\tEND\t")
+    assert all(len(row.split("\t")) == 12 for row in rows)
+    assert {int(row.split("\t")[1]) for row in rows} == {L1[0], L2[0]}
+    assert not list(tmp_path.glob(f".t{threads}_reads_*.tsv.gz"))
     recs = [l.rstrip("\n").split("\t") for l in out.read_text().splitlines() if not l.startswith("#")]
     return {int(r[1]) - 1: dict(zip(r[8].split(":"), r[9].split(":"))) for r in recs}
 
