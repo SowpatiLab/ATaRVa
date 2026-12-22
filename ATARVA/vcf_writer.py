@@ -162,9 +162,7 @@ def ordered_write(cooper, locus_key, record):
                 print(*cooper.genotyped_loci[cooper.next_locus_key], file=cooper.outhandle, sep='\t')
                 del cooper.genotyped_loci[cooper.next_locus_key]
             else:
-                if cooper.args.gvcf:
-                    write_uncovered_call(cooper, _chrom, _start, _end, _motif)
-                cooper.tick_progress()    # locus never reached locus_processor (no reads)
+                cooper.finish_unwritten_locus(cooper.next_locus_key)
             cooper.next_locus_key = next(cooper.region_itr, None)
             _chrom, _start, _end, _motif = break_locuskey(cooper.next_locus_key)
         cooper.genotyped_loci[locus_key] = record
