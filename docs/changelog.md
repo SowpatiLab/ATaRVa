@@ -2,14 +2,29 @@
 
 ### Unreleased
 
+#### Genotyping and input validation
+
 * Made SNP-based haplotype ordering independent of Python's hash seed by processing alternate bases in a fixed order.
-* Reduced peak memory during parallel genotyping by running large consensus alignments and realignments one at a time across workers. Large abPOA jobs use temporary aligners so workers can release their alignment buffers after each job.
+* Skipped chromosome Y for XX samples, including when `--contigs` selects Y and when `--gvcf` is enabled. The filter applies per sample in mixed XX/XY runs and recognizes common chromosome names and human reference accessions.
+* Added tabix validation to `genotype` and `merge`. Both commands report which selected contigs are missing from the repeat catalog's index.
+
+#### Memory and alignment
+
+* Replaced the abPOA sequence-length cutoff with a per-allele memory estimate. Estimates above 8 GiB trigger a majority consensus from reads of the selected median length. Workers share a lock for POA estimates of at least 1 GiB and keep the separate 8-million-cell threshold for using temporary aligners.
 * Fixed a native SSW query-profile memory leak and added a Parasail fallback when traceback buffer sizing or alignment scores could exceed SSW's integer limits.
-* Compressed the `--detailed` per-read report by default as `_reads.tsv.gz`.
-* Structured `--debug-mode` output as one gzip-compressed `_debug.log.gz` per sample. Grouped read support, flank rescue, genotyping decisions, and call outcomes by locus. Added a separate section for oversized soft clips with read names and candidate loci, plus a sample summary with counts by skip reason and rescue method.
-* Logged consensus outliers by read name and allele length. When the estimated abPOA matrix exceeds 8 GiB, the debug log reports the estimate in GB and the reads contributing to the median-length fallback for each affected allele group.
-* Added a [debug log guide](debug_log.md) that explains the output and how to interpret its counters.
+* Raised the estimated SSW traceback threshold for acquiring the shared alignment lock to 1 GiB.
+* Limited the genotyping and read-retention window to the aligned reference span when either terminal soft clip exceeds 30 kb. Debug logging streams potentially affected loci separately.
+* Reduced supplementary-alignment cache memory by retaining alignment coordinates and CIGAR, keeping an original BAM record only when it can supply the full query for stitching, and parsing modified bases when needed.
+* Stored indel-related SNP exclusions as merged intervals so memory scales with the number of intervals, even for long deletions.
 * Switched flank insertion fit checks to Parasail. Insertions over 30 kb are assigned to the first candidate repeat in catalog order without alignment, and the assignment is recorded in the debug log.
+
+#### Output and diagnostics
+
+* Compressed the `--detailed` per-read report by default as `_reads.tsv.gz`.
+* Wrote one gzip-compressed `_debug.log.gz` per sample. Grouped read support, flank rescue, genotyping decisions, and call outcomes by locus, including skipped loci without VCF records. Added a separate soft-clip section with read names and candidate loci, plus a sample summary with counts by skip reason and rescue method.
+* Logged consensus outliers by read name and allele length. For each abPOA fallback, reported the locus and allele group, estimated memory in decimal GB, median allele length, and number of reads used.
+* Logged each compared flank insertion candidate, including alignment identity, the percentage of the insertion matched, the alignment score, and the highest-scoring locus that passed the fit filters.
+* Added a [debug log guide](debug_log.md) that explains the output and how to interpret its counters.
 
 ### v0.10.0
 
