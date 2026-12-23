@@ -25,11 +25,17 @@ import re
 import shutil
 import sys
 import tempfile
-from multiprocessing import Pool
-from collections import Counter
-
 import pysam
 import numpy as np
+from collections     import Counter
+from multiprocessing import get_context
+from concurrent.futures         import FIRST_COMPLETED, ProcessPoolExecutor, wait
+from concurrent.futures.process import BrokenProcessPool
+from contextlib import ExitStack
+from datetime   import timedelta
+from time       import monotonic
+from tqdm       import tqdm
+
 
 from ATARVA.baseline import PysamWarningCapture
 from ATARVA.readers import tabix_check
@@ -41,8 +47,10 @@ TRID_RE      = re.compile(r"(?:^|;)ID=([^;]+)")
 GT_SPLIT     = re.compile(r"([/|])")
 DEFAULT_KEYS = ['GT', 'AL', 'CN', 'LPM', 'LPS', 'AR', 'SD', 'DP', 'SN', 'SQ', 'MA', 'MR', 'DS', 'MV', 'OL', 'FV', 'PS']
 FLUSH_EVERY  = 100
+PROGRESS_BATCH = 256
+PROGRESS_INTERVAL = 30
 
-_H = []  # per-process tabix handles, set by init_worker
+_H = []  # per-process tabix handles used by tamatr
 
 
 def merge_parser(subparsers):
@@ -83,10 +91,29 @@ def merge_parser(subparsers):
     parser.set_defaults(func=run_merge)
 
 
-def init_worker(paths):
+def init_worker(paths, opened, processed):
+    global _input_paths, _opened, _processed
+    _input_paths, _opened, _processed = paths, opened, processed
+
+
+def merge_chunk(job):
+    """Open inputs inside the task so startup errors reach the parent."""
     global _H
-    with PysamWarningCapture(os.devnull):
-        _H = [pysam.TabixFile(p) for p in paths]
+    cid = job[0]
+    _opened[cid] = 0
+    with ExitStack() as handles:
+        _H = []
+        try:
+            with PysamWarningCapture(os.devnull):
+                for i, path in enumerate(_input_paths):
+                    try:
+                        _H.append(handles.enter_context(pysam.TabixFile(path)))
+                    except (OSError, ValueError) as error:
+                        raise RuntimeError(f'Chunk {cid + 1} could not open input VCF {path}: {error}') from error
+                    _opened[cid] = i + 1
+            return tamatr(job, _processed)
+        finally:
+            _H = []
 
 
 def read_header(path):
@@ -218,7 +245,7 @@ def consensus(seqs, min_freq=0.0, no_call="N", return_freqs=False):
     return (cons, freq) if return_freqs else cons
 
 
-def tamatr(args):
+def tamatr(args, progress=None):
 
     cid, catalog, ref_file, segments, keys, tmpdir, length_based, gvcf = args
     with PysamWarningCapture(os.devnull):
@@ -230,6 +257,7 @@ def tamatr(args):
     fmt_cache = {}
     out_path = os.path.join(tmpdir, f"chunk_{cid:06d}.part.gz")
     buf = []
+    processed = reported = 0
 
     with pysam.libcbgzf.BGZFile(out_path, "wb") as out:
         for segment in segments:
@@ -250,7 +278,9 @@ def tamatr(args):
                 locus = None
                 while heap and heap[0][0] == key:
                     _, i, f = heapq.heappop(heap)
-                    if f[-1] == "CATALOG": locus = f
+                    if f[-1] == "CATALOG":
+                        locus = f
+                        processed += 1
                     else: group.append((i, f))
                     nxt = next(iters[i], None)
                     if nxt:
@@ -335,6 +365,8 @@ def tamatr(args):
                     out.write("\n".join(buf).encode())
                     out.write("\n".encode())
                     buf.clear()
+                if progress is not None and processed - reported >= PROGRESS_BATCH:
+                    progress[cid] = reported = processed
         if buf:
             out.write("\n".join(buf).encode())
             out.write("\n".encode())
@@ -342,6 +374,8 @@ def tamatr(args):
 
     tbx.close()
     fasta.close()
+    if progress is not None:
+        progress[cid] = processed
     return cid, out_path
 
 
@@ -406,6 +440,78 @@ def parse_list_option(values):
                               for item in value.split(',') if item.strip()))
 
 
+def merge_chunks(jobs, paths, total_loci):
+    if not jobs:
+        return {}
+
+    context     = get_context()
+    # Each task owns one slot. A killed worker cannot leave the progress reader waiting on a lock.
+    opened      = context.Array('i', [-1] * len(jobs), lock=False) # give the number of file opened in this chunk
+    processed   = context.Array('q', len(jobs), lock=False)
+    interactive = sys.stderr.isatty()
+
+    start       = monotonic()
+    last_report = start - PROGRESS_INTERVAL
+    last_ready  = 0
+    results     = {}
+
+    with ExitStack() as resources:
+        if interactive:
+            inputs_bar = resources.enter_context(tqdm(total=len(jobs) * len(paths), desc='Opening VCF indexes', unit='index'))
+            loci_bar   = resources.enter_context(tqdm(total=total_loci, desc='Merging loci', unit='locus'))
+        executor = resources.enter_context(ProcessPoolExecutor(
+            max_workers=len(jobs), mp_context=context, initializer=init_worker,
+            initargs=(paths, opened, processed),
+        ))
+        try:
+            pending = {executor.submit(merge_chunk, job) for job in jobs}
+            while True:
+                now    = monotonic()
+                counts = opened[:]
+                ready  = counts.count(len(paths))
+                done_loci = sum(processed[:])
+                completed = len(results)
+                startup = f'Chunks ready {ready}/{len(jobs)}'
+                opening = [(count, cid) for cid, count in enumerate(counts) if 0 <= count < len(paths)]
+                if opening:
+                    count, cid = min(opening)
+                    startup += f' | Chunk {cid + 1} opened {count}/{len(paths)} indexes, opening {paths[count]}'
+                elif ready == 0:
+                    startup += ' | Waiting for workers to start'
+
+                percent = 100 * done_loci / total_loci if total_loci else 100
+                status = f'{done_loci:,}/{total_loci:,} ({percent:.1f}%) | Chunks complete {completed}/{len(jobs)}'
+                if interactive:
+                    inputs_bar.set_postfix_str(startup, refresh=False)
+                    inputs_bar.update(sum(max(count, 0) for count in counts) - inputs_bar.n)
+                    inputs_bar.refresh()
+                    loci_bar.set_postfix_str(f'Chunks complete {completed}/{len(jobs)}', refresh=False)
+                    loci_bar.update(done_loci - loci_bar.n)
+                    loci_bar.refresh()
+                elif (now - last_report >= PROGRESS_INTERVAL or not pending
+                      or (last_ready == 0 < ready) or (last_ready < ready == len(jobs))):
+                    elapsed = timedelta(seconds=int(now - start))
+                    if ready < len(jobs) or last_ready < len(jobs):
+                        print(f'[{elapsed}] Opening VCF indexes | {startup}', file=sys.stderr, flush=True)
+                    if ready or not pending:
+                        print(f'[{elapsed}] Merging loci | {status}', file=sys.stderr, flush=True)
+                    last_report = now
+                last_ready = ready
+                if not pending:
+                    return results
+
+                done, pending = wait(pending, timeout=1, return_when=FIRST_COMPLETED)
+                for future in done:
+                    cid, part = future.result()
+                    results[cid] = part
+        except BaseException:
+            # Stop peers immediately, including workers still opening input files.
+            for process in list((executor._processes or {}).values()):
+                process.terminate()
+            executor.shutdown(wait=False, cancel_futures=True)
+            raise
+
+
 def run_merge(args):
     
     paths = list(args.vcfs or [])
@@ -445,25 +551,33 @@ def run_merge(args):
     header.append("#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t" + "\t".join(samples))
 
     fetcher, total_loci = splitfile_threads(catalog, contigs, args.threads)
+    fetcher = [segments for segments in fetcher if segments]
+    chunk_size = -(-total_loci // len(fetcher)) if fetcher else 0
 
-    print(f"Reference loci: {total_loci}; workers: {min(args.threads, len(fetcher))}; "
-          f"chunks: {len(fetcher)} (~{-(-total_loci // len(fetcher))} loci per chunk)", file=sys.stderr)
+    print(f"Reference loci: {total_loci}; workers: {len(fetcher)}; "
+          f"chunks: {len(fetcher)} (~{chunk_size} loci per chunk)", file=sys.stderr)
 
     tmpdir = tempfile.mkdtemp(prefix="trmerge_", dir=os.path.dirname(os.path.abspath(args.out)))
     try:
         jobs = [(i, catalog, fasta, segs, keys, tmpdir, args.length_based, gvcf) for i, segs in enumerate(fetcher)]
-        with Pool(min(args.threads, len(jobs)), initializer=init_worker, initargs=(paths,)) as pool:
-            results = dict(pool.imap_unordered(tamatr, jobs))
+        try:
+            results = merge_chunks(jobs, paths, total_loci)
+        except BrokenProcessPool as error:
+            sys.exit(f'Merge worker exited unexpectedly: {error}')
+        except (OSError, ValueError, RuntimeError) as error:
+            sys.exit(f'Merge failed: {error}')
 
         if not args.out.endswith("gz"):
             args.out += ".gz"
 
+        print(f'Writing merged VCF from {len(fetcher)} chunks', file=sys.stderr, flush=True)
         with pysam.libcbgzf.BGZFile(args.out, "wb") as out:
             out.write(("\n".join(header) + "\n").encode())
         with open(args.out, "ab") as out:
             for i in range(len(fetcher)):  # chunk order == contig/position order
                 with open(results[i], "rb") as part:
                     shutil.copyfileobj(part, out)
+        print('Indexing merged VCF', file=sys.stderr, flush=True)
         pysam.tabix_index(args.out, preset="vcf", force=True)
     finally:
         shutil.rmtree(tmpdir, ignore_errors=True)
