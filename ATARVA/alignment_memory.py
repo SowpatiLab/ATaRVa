@@ -84,6 +84,16 @@ class PoaMemoryBudget:
             self._next_refresh = now + 1
 
 
+    def headroom(self):
+        """Return the POA capacity left after worker RSS, before active reservations."""
+        with self._condition:
+            self.refresh(force=True)
+            return self._headroom()
+
+    def _headroom(self):
+        return max(0, self.limit_bytes - sum(self._resident_bytes))
+
+
     @contextmanager
     def reserve(self, size):
         """Request ``size`` bytes of estimated memory for one POA alignment.
@@ -99,7 +109,7 @@ class PoaMemoryBudget:
             # while its separate reservation accounts for the estimate.
             self.refresh(force=True)
             while True:
-                available = max(0, self.limit_bytes - sum(self._resident_bytes))
+                available = self._headroom()
                 if size > available:
                     break
                 if self._active_bytes.value + size <= available:

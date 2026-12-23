@@ -369,7 +369,7 @@ Number of worker processes. Overlapping loci are kept together, so some workers 
 
 Set a shared genotyping memory budget as a positive number in decimal GB, where 1 GB is 1,000,000,000 bytes. Choose a safe value below the RAM available on your server or personal computer and below any scheduler allocation limit.
 
-ATaRVa samples resident memory across workers, including buffered read, locus, and SNP data. The remaining budget is available for estimated abPOA allocations. If an allele group exceeds that remaining budget, ATaRVa uses a majority consensus from reads of the selected median length. A group that fits waits when other active POA jobs are using the available memory. Temporary aligners release their alignment buffers when finished.
+ATaRVa samples resident memory across workers, including buffered read, locus, and SNP data. The remaining budget is available for estimated abPOA allocations. When all reads in an allele group exceed that budget, ATaRVa tries POA with a subset centered on the median length after outlier filtering. If subset POA is unavailable, it uses a majority consensus from reads of the selected median length. A group that fits waits when other active POA jobs are using the available memory. Temporary aligners release their alignment buffers when finished.
 
 The budget guides POA decisions using memory snapshots and allocation estimates. The scheduler or operating system controls the job's actual memory limit. Omitting `--mem` uses the default 8 GiB per-allele POA cutoff.
 

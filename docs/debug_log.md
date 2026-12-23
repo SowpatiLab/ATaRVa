@@ -45,9 +45,11 @@ A **soft-clip rescue** counts a usable span completed by realigning clipped base
 
 The log reports each candidate locus tested against the insertion. **Aligned identity** divides exact matches by local alignment columns, including gap columns. **Insertion matched** divides those matches by the full insertion length, so a perfect match to only a short stretch can still have a low insertion match percentage. The **maximum-match locus** is the candidate with the highest alignment score among those that pass the fit filters.
 
-### Consensus fallbacks
+### Consensus and memory limits
 
-If estimated abPOA alignment memory exceeds the limit, ATaRVa uses a base-by-base majority consensus from the remaining reads at the selected median allele length. With `--mem`, the effective limit is the budget left after accounting for resident worker memory. The default cutoff is 8 GiB. The log reports the alignment estimate and effective limit in decimal GB, so the default cutoff appears as `8.59 GB`. The entry also shows the allele group, how many reads were used after outlier filtering, and the median length.
+The log reports whether an allele group used full POA, subset POA, or the median-length fallback. Full and subset entries report the number of reads used after outlier filtering, their length range, and the estimated alignment memory in decimal GB. Subset entries also report the estimate for aligning all retained reads.
+
+The default limit is 8 GiB (`8.59 GB`). With `--mem`, the effective limit is the budget left after accounting for resident worker memory. When full POA exceeds the limit, ATaRVa starts with a median-length read and considers all reads that remain after outlier filtering, closest to the median length first. It adds each read that fits and keeps checking later candidates after a read exceeds the budget. If subset POA is still unavailable, ATaRVa uses a base-by-base majority consensus from reads of the selected median length. The fallback entry reports the full estimate, the effective limit, and the number and length of reads used.
 
 ## Skipped soft-clip processing
 

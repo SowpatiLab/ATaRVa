@@ -133,9 +133,72 @@ def test_large_poa_releases_aligner_before_unlocking(monkeypatch):
     monkeypatch.setattr(consensus.pa, 'msa_aligner', Aligner)
     monkeypatch.setattr(consensus, 'large_alignment', lock)
     monkeypatch.setattr(consensus, 'MAX_CACHED_POA_CELLS', 32)
+    monkeypatch.setattr(consensus, 'POA_LOCK_BYTES', 640)
     cache = {}
     assert consensus.consensus_seq_poa(['ACGT', 'ACGT'], False, cache) == 'ACGT'
     assert not cache
+
+
+@pytest.mark.parametrize('length,read_count,selected,locked,cached', [
+    (1999, 2, 2, False, True),    # Below the 8-million-cell cache cutoff
+    (2000, 2, 2, False, False),   # At the cache cutoff
+    (5181, 2, 2, False, False),   # Just below the 1 GiB lock threshold
+    (5182, 2, 2, True, False),    # Just above the lock threshold
+    (14654, 2, 2, True, False),   # Just below the default 8 GiB limit
+    (12000, 3, 2, True, False),   # Full POA exceeds 8 GiB, but two reads fit
+    (14655, 2, 0, False, False),  # Two reads no longer fit
+], ids=['cached', 'temporary', 'below-lock', 'above-lock', 'full', 'subset', 'fallback'])
+def test_default_poa_memory_thresholds(monkeypatch, length, read_count, selected, locked, cached):
+    seq = 'A' * length
+    calls = []
+    locks = []
+
+    @contextmanager
+    def lock():
+        locks.append(True)
+        yield
+
+    def align(seqs, **kwargs):
+        calls.append(len(seqs))
+        return SimpleNamespace(cons_seq=['POA'])
+
+    # Exercise the real threshold decisions without allocating multi-GiB native matrices.
+    monkeypatch.setattr(consensus, 'large_alignment', lock)
+    monkeypatch.setattr(consensus.pa, 'msa_aligner', lambda **kwargs: SimpleNamespace(msa=align))
+    cache = {}
+    assert consensus.consensus_seq_poa([seq] * read_count, False, cache) == ('POA' if selected else seq)
+    assert calls == ([selected] if selected else [])
+    assert bool(locks) == locked
+    assert bool(cache) == cached
+
+
+def test_poa_subset_keeps_checking_reads_after_one_exceeds_budget():
+    lengths = [40, 55, 60, 80, 100, 110, 160]
+    seqs = ['A' * length for length in lengths]
+    selected, estimated = consensus.select_poa_subset(seqs, lengths, 80, 192_000)
+    assert [len(seq) for seq in selected] == [80, 40]
+    assert estimated == 192_000
+
+
+def test_subset_poa_retries_with_less_headroom(monkeypatch):
+    sizes = []
+
+    @contextmanager
+    def reserve(size):
+        sizes.append(size)
+        yield 4000 if size > 4000 else None
+
+    budget = SimpleNamespace(limit_bytes=8000, headroom=lambda: 8000, reserve=reserve)
+    monkeypatch.setattr(consensus, 'worker_poa_budget', lambda: budget)
+
+    def align(seqs, **kwargs):
+        assert seqs == ['A' * 10, 'C' * 10]
+        return SimpleNamespace(cons_seq=['subset consensus'])
+
+    monkeypatch.setattr(consensus.pa, 'msa_aligner', lambda **kwargs: SimpleNamespace(msa=align))
+    seqs = [base * 10 for base in 'TGCAN']
+    assert consensus.consensus_seq_poa(seqs, False, {}) == 'subset consensus'
+    assert sizes == [8000, 4000]
 
 
 def test_shared_poa_budget_waits_until_memory_is_released(monkeypatch):
