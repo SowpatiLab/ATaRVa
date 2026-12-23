@@ -9,14 +9,13 @@ import pyabpoa    as pa
 import statistics as stats
 import numpy      as np
 
-from ATARVA.alignment_memory import large_alignment
+from ATARVA.alignment_memory import BYTES_PER_GB, large_alignment, worker_poa_budget
 
 # Upper bound on sequence-by-graph cells for aligners kept in the worker cache.
 MAX_CACHED_POA_CELLS  = 8_000_000
 POA_LOCK_BYTES        = 1024**3     # 1 GiB threshold for using a lock to prevent multiple workers from running large POAs simultaneously
 POA_SKIP_BYTES        = 8*1024**3   # 8 GiB threshold for skipping POA and using a median-length consensus instead
 POA_DP_BYTES_PER_CELL = 20          # estimaetd bytes per cell for the dynamic programming matrix in abPOA; includes traceback and other overhead
-BYTES_PER_GB          = 10**9
 
 def seq_organiser(seqs):
     """
@@ -141,39 +140,38 @@ def consensus_seq_poa(seqs, amplicon, poa_aligner, *, locus_key=None, logger=Non
         )
 
     cons_algrm = 'MF' if len(seqs) < 7 else 'HB'
-    seq_lens = [len(s) for s in seqs]
+    seq_lens   = [len(s) for s in seqs]
     median_len = stats.median_high(seq_lens)
     max_len    = max(seq_lens)
 
-    sorted_seqs        = seq_organiser(seqs) if not amplicon else seq_alter_median(seqs)
     estimated_cells    = max_len * sum(seq_lens)
     estimated_dp_bytes = estimated_cells * POA_DP_BYTES_PER_CELL
+    budget = worker_poa_budget()
+    skip_bytes = budget.limit_bytes if budget is not None else POA_SKIP_BYTES
 
-    if estimated_dp_bytes > POA_SKIP_BYTES:                          # cap length
-        fseqs = [s for s, l in zip(seqs, seq_lens) if l == median_len]
-        if logger is not None:
-            logger.debug(
-                "%s;%s skipped POA because estimated DP memory (%.3g GB) exceeds the limit (%.3g GB). "
-                "Median-length consensus used %d of %d reads remaining after outlier filtering (median %d bp).",
-                locus_key, allele_group, estimated_dp_bytes / BYTES_PER_GB, POA_SKIP_BYTES / BYTES_PER_GB,
-                len(fseqs), len(seqs), median_len, extra={'section': 'Consensus'},
-            )
-        # cheap path: column-wise majority over reads of the median length
-        return ''.join(Counter(bases).most_common(1)[0][0] for bases in zip(*fseqs))
-
-    # Graph nodes are bounded by the total length of the input sequences.
-    # abPOA retains its largest alignment buffer for the life of the aligner.
-    if estimated_cells >= MAX_CACHED_POA_CELLS:
-        # acquires a lock to prevent multiple workers from running large alignments simultaneously, which could exceed memory limits.
+    if estimated_dp_bytes <= skip_bytes:
         lock = large_alignment() if estimated_dp_bytes >= POA_LOCK_BYTES else nullcontext()
-        # this creates a new aligner for this consensus generation
-        # and destroys it after use so it doesn't occupy memory in the worker cache
-        with lock:
-            return pa.msa_aligner(cons_algrm=cons_algrm).msa(
-                sorted_seqs, out_cons=True, out_msa=False
-            ).cons_seq[0]
+        reservation = budget.reserve(estimated_dp_bytes) if budget is not None else nullcontext()
+        with lock, reservation as available:
+            if available is None:
+                sorted_seqs = seq_organiser(seqs) if not amplicon else seq_alter_median(seqs)
+                # abPOA keeps its largest buffer for the life of the aligner.
+                if budget is not None or estimated_cells >= MAX_CACHED_POA_CELLS:
+                    return pa.msa_aligner(cons_algrm=cons_algrm).msa(
+                        sorted_seqs, out_cons=True, out_msa=False
+                    ).cons_seq[0]
+                aligner = poa_aligner.get(cons_algrm)
+                if aligner is None:
+                    aligner = poa_aligner[cons_algrm] = pa.msa_aligner(cons_algrm=cons_algrm)
+                return aligner.msa(sorted_seqs, out_cons=True, out_msa=False).cons_seq[0]
+            skip_bytes = available
 
-    aligner = poa_aligner.get(cons_algrm)
-    if aligner is None:
-        aligner = poa_aligner[cons_algrm] = pa.msa_aligner(cons_algrm=cons_algrm)
-    return aligner.msa(sorted_seqs, out_cons=True, out_msa=False).cons_seq[0]
+    fseqs = [seq for seq, length in zip(seqs, seq_lens) if length == median_len]
+    if logger is not None:
+        logger.debug(
+            "%s;%s skipped POA because estimated DP memory (%.3g GB) exceeds the limit (%.3g GB). "
+            "Median-length consensus used %d of %d reads remaining after outlier filtering (median %d bp).",
+            locus_key, allele_group, estimated_dp_bytes / BYTES_PER_GB, skip_bytes / BYTES_PER_GB,
+            len(fseqs), len(seqs), median_len, extra={'section': 'Consensus'},
+        )
+    return ''.join(Counter(bases).most_common(1)[0][0] for bases in zip(*fseqs))

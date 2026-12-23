@@ -44,7 +44,6 @@ def phase_with_snps(cooper, locus_key):
     return min_snp
 
 
-
 def contig_ploidy(contig: str, is_xy: bool) -> int:
     """Treat underscore-suffixed contigs like their parent chromosome."""
     name = contig.partition('_')[0].upper()

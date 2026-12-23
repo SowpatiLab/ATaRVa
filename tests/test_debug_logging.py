@@ -5,11 +5,12 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pysam
 import pytest
 
-from ATARVA import baseline, consensus, core
+from ATARVA import alignment_memory, baseline, consensus, core
 from test_haplotag import build_inputs, make_read, phased_reads
 
 
@@ -106,12 +107,18 @@ def test_no_debug_log_without_debug_mode(tmp_path, debug_inputs):
         assert all(histogram_fields.isdisjoint(record.format) for record in vcf)
 
 
-def test_poa_memory_skip_logs_locus(tmp_path, monkeypatch):
+@pytest.mark.parametrize("mem_args", [[], ["--mem", "0.0012"]])
+def test_poa_memory_skip_logs_locus(tmp_path, monkeypatch, mem_args):
     fasta, regions, bam = build_inputs(tmp_path, phased_reads(10, 10))
-    monkeypatch.setattr(consensus, "POA_SKIP_BYTES", 200_000)
+    if not mem_args:
+        monkeypatch.setattr(consensus, "POA_SKIP_BYTES", 200_000)
+    else:
+        monkeypatch.setattr(alignment_memory, "Process", lambda: SimpleNamespace(
+            memory_info=lambda: SimpleNamespace(rss=1_000_000),
+        ))
     monkeypatch.setattr(sys, "argv", [
         "atarva", "genotype", "-f", str(fasta), "-r", str(regions), "-b", str(bam),
-        "--haplotag", "HP", "--debug-mode", "-o", str(tmp_path / "skip.vcf"),
+        "--haplotag", "HP", "--debug-mode", "-o", str(tmp_path / "skip.vcf"), *mem_args,
     ])
     core.main()
 

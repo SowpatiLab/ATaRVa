@@ -47,7 +47,7 @@ The log reports each candidate locus tested against the insertion. **Aligned ide
 
 ### Consensus fallbacks
 
-If estimated abPOA alignment memory exceeds 8 GiB, ATaRVa uses a base-by-base majority consensus from the remaining reads at the selected median allele length. The log shows the estimate and limit in decimal GB, so the 8 GiB threshold appears as `8.59 GB`. The entry also shows the allele group, the number of reads used out of those remaining after outlier filtering, and the median length. The memory figure estimates alignment matrix size.
+If estimated abPOA alignment memory exceeds the limit, ATaRVa uses a base-by-base majority consensus from the remaining reads at the selected median allele length. With `--mem`, the effective limit is the budget left after accounting for resident worker memory. The default cutoff is 8 GiB. The log reports the alignment estimate and effective limit in decimal GB, so the default cutoff appears as `8.59 GB`. The entry also shows the allele group, how many reads were used after outlier filtering, and the median length.
 
 ## Skipped soft-clip processing
 

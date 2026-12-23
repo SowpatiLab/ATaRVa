@@ -205,6 +205,8 @@ Optional arguments:
                         KDE modeling for genotyping [default: False]
   -t <INT>, --threads <INT>
                         number of worker processes [default: 1]
+  --mem <GB>            shared genotyping memory budget in decimal GB. Choose
+                        a safe value below available RAM and any job limit.
   -log, --debug-mode    write locus diagnostics to <output_stem>_debug.log.gz and
                         allele-length histograms to the VCF
   --detailed            write per-read allele, methylation, and strand
@@ -362,6 +364,14 @@ Includes every catalog locus on selected contigs. Uncovered loci have missing GT
 **Expects**: *INTEGER*<br>
 **Default**: *1*<br>
 Number of worker processes. Overlapping loci are kept together, so some workers may have empty chunks.
+
+### `--mem`
+
+Set a shared genotyping memory budget as a positive number in decimal GB, where 1 GB is 1,000,000,000 bytes. Choose a safe value below the RAM available on your server or personal computer and below any scheduler allocation limit.
+
+ATaRVa samples resident memory across workers, including buffered read, locus, and SNP data. The remaining budget is available for estimated abPOA allocations. If an allele group exceeds that remaining budget, ATaRVa uses a majority consensus from reads of the selected median length. A group that fits waits when other active POA jobs are using the available memory. Temporary aligners release their alignment buffers when finished.
+
+The budget guides POA decisions using memory snapshots and allocation estimates. The scheduler or operating system controls the job's actual memory limit. Omitting `--mem` uses the default 8 GiB per-allele POA cutoff.
 
 ### `--debug-mode` or `-log`
 **Default**: *False*<br>

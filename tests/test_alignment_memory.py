@@ -1,11 +1,14 @@
 from contextlib import contextmanager
+from copy import copy
 import gzip
+from threading import Event, Thread
 from types import SimpleNamespace
 from weakref import WeakSet
 
 import pytest
 
-from ATARVA import consensus, locus_utils, realignment
+from ATARVA import alignment_memory, consensus, locus_utils, realignment
+from ATARVA.alignment_memory import PoaMemoryBudget
 from ATARVA.debug_log import DebugLog
 
 
@@ -133,3 +136,51 @@ def test_large_poa_releases_aligner_before_unlocking(monkeypatch):
     cache = {}
     assert consensus.consensus_seq_poa(['ACGT', 'ACGT'], False, cache) == 'ACGT'
     assert not cache
+
+
+def test_shared_poa_budget_waits_until_memory_is_released(monkeypatch):
+    budget = PoaMemoryBudget(100, workers=2)
+    waiting, entered = Event(), Event()
+    wait = budget._condition.wait
+
+    def observe_wait():
+        waiting.set()
+        return wait()
+
+    monkeypatch.setattr(budget._condition, 'wait', observe_wait)
+
+    def run_alignment():
+        with budget.reserve(60):
+            entered.set()
+
+    worker = Thread(target=run_alignment, daemon=True)
+    try:
+        with pytest.raises(RuntimeError, match='alignment failed'), budget.reserve(60):
+            worker.start()
+            assert waiting.wait(5)
+            assert not entered.is_set()
+            raise RuntimeError('alignment failed')
+        assert entered.wait(5)
+    finally:
+        worker.join(timeout=5)
+
+
+def test_poa_budget_subtracts_resident_memory_from_all_workers(monkeypatch):
+    resident = [SimpleNamespace(rss=20), SimpleNamespace(rss=30)]
+    processes = iter(SimpleNamespace(memory_info=lambda info=info: info) for info in resident)
+    monkeypatch.setattr(alignment_memory, 'Process', lambda: next(processes))
+    first = PoaMemoryBudget(100, workers=2)
+    second = copy(first)
+
+    with first.track_worker(0):
+        with second.track_worker(1):
+            with first.reserve(51) as available:
+                assert available == 50
+            with first.reserve(50) as available:
+                assert available is None
+            resident[1].rss = 45
+            second.refresh(force=True)
+            with first.reserve(36) as available:
+                assert available == 35
+        with first.reserve(80) as available:
+            assert available is None
