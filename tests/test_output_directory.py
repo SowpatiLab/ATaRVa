@@ -87,9 +87,9 @@ def test_multiple_bams_write_separate_outputs(tmp_path, empty_inputs, output_arg
 
 
 def test_xx_skips_y_contigs_per_sample(tmp_path):
-    retained = {"chr1", "chrX", "chrUn_Ylike", "NC_000023.11"}
-    y_contigs = {"chrY", "Y", "CHRY", "y", "chrY_KI270740v1_random", "NC_000024.10",
-                 "CM000686", "NC_060948.1", "CP086569.2"}
+    retained = {"chr1", "chrX", "chrUn_Ylike", "NC_000023.11", "NC_000024.10",
+                "CM000686", "NC_060948.1", "CP086569.2"}
+    y_contigs = {"chrY", "Y", "CHRY", "y", "chrY_KI270740v1_random", "Y_alt"}
     contigs = sorted(retained | y_contigs)
     fasta = tmp_path / "ref.fa"
     fasta.write_text("".join(f">{name}\n{'A' * 50}\n" for name in contigs))

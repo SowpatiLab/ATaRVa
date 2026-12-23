@@ -19,7 +19,7 @@ from ATARVA.cstag_utils       import parse_cstag
 from ATARVA.cigar_utils       import parse_cigar
 from ATARVA.sub_operation_utils import mm_tag_extract, calculate_methylation, clamp_zero, alt_sequence
 from ATARVA.locus_utils       import process_locus, break_locuskey
-from ATARVA.genotype_utils    import analyse_genotype
+from ATARVA.genotype_utils    import analyse_genotype, contig_ploidy
 from ATARVA.process_softclips import process_flank_stretches, check_flank
 from ATARVA.flank_utils       import check_flank_order, process_flanks
 from ATARVA.sa_utils          import SupplementaryAlignment, process_upstreamsa
@@ -313,7 +313,7 @@ class Cooper:
         self.region_itr     = self.read_catalog(chrom, first_coords[0], last_coords[1], first_coords, last_coords)
         self.next_locus_key = next(self.region_itr, None)
         self.chrom   = chrom
-        self.haploid = chrom in {'chrX', 'chrY', 'X', 'Y'} and self.karyotype
+        self.haploid = contig_ploidy(chrom, self.karyotype) == 1
 
         region_start = first_coords[0]
         region_end   = last_coords[1]

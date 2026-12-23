@@ -241,7 +241,7 @@ Select chromosomes for genotyping with `--contigs`, for example `--contigs chr1 
 ### `--karyotype`
 **Expects**: *STRING*<br>
 **Default**: *XX*<br>
-Supply one `XX` or `XY` value per alignment file, in the same order as `--bam`. For `XY` samples, contigs named `X`, `Y`, `chrX`, or `chrY` are treated as haploid during length genotyping.
+Supply one `XX` or `XY` value per alignment file, in the same order as `--bam`. For `XY` samples, contigs named `X`, `Y`, `chrX`, or `chrY`, `chrX_*` or `chrY_*` are treated as haploid during length genotyping.
 
 For `XX` samples, ATaRVa omits chromosome Y records, including in gVCF output and when Y is selected with `--contigs`. It recognizes `Y`, `chrY`, names beginning with `chrY_` or `Y_`. Matching is case-insensitive.
 

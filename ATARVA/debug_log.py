@@ -15,6 +15,14 @@ SKIP_LABELS = {
 
 
 def debug_log_path(base_path, worker):
+    """
+    Return the path to a debug log file for a given worker. Worker -1 is the final merged log.
+
+    :param base_path: Path to the base debug log file.
+    :param worker: Worker index (0-based) or -1 for the final merged log
+    :return: Path to the debug log file for the specified worker.
+    """
+
     base = Path(base_path)
     if worker in (-1, 0):
         return base.with_name(f'{base.name}_debug.log.gz')
@@ -22,13 +30,20 @@ def debug_log_path(base_path, worker):
 
 
 class DebugLog:
-    """Stream locus blocks and spool read-level soft-clip skips separately."""
+    """
+    Stream locus blocks and spool read-level soft-clip skips separately.
+    """
 
     def __init__(self, path):
-        self.details = gzip.open(path, 'wt', encoding='utf-8')
+        """
+        Initialize the debug log with a path to the output file.
+
+        :param path: Path to the output debug log file.
+        """
+        self.details   = gzip.open(path, 'wt', encoding='utf-8')
         self.softclips = open(f'{path}.softclips', 'w', encoding='utf-8')
-        self.counts = Counter()
-        self.messages = None
+        self.counts    = Counter()
+        self.messages  = None
 
     @contextmanager
     def locus(self, locus_key):
@@ -42,7 +57,7 @@ class DebugLog:
 
     def debug(self, message, *args, extra=None):
         section = extra['section'] if extra else 'Diagnostics'
-        text = message % args if args else message
+        text    = message % args if args else message
         if self.messages is None:
             print(f'\n=== {section} ===\n{text}', file=self.details)
         else:
@@ -61,7 +76,7 @@ class DebugLog:
                 print(f'    {message.removeprefix(locus_key + ";")}', file=self.details)
 
     def skip_softclip(self, read_name, left_clip, right_clip, cutoff, loci):
-        loci = iter(loci)
+        loci  = iter(loci)
         first = next(loci, None)
         if first is None:
             return
@@ -81,7 +96,7 @@ class DebugLog:
 
 def finish_debug_log(base_path, sample, worker_counts):
     """Write one summary and one soft-clip section for the entire sample."""
-    parts = [debug_log_path(base_path, i) for i in range(len(worker_counts))]
+    parts  = [debug_log_path(base_path, i) for i in range(len(worker_counts))]
     output = parts[0]
     counts = Counter()
     for worker_count in worker_counts:
@@ -109,9 +124,9 @@ def finish_debug_log(base_path, sample, worker_counts):
             print('None.', file=log)
 
         print(f'\n=== Sample summary for {sample} ===', file=log)
-        reasons = sorted((SKIP_LABELS[reason], count) for (kind, reason), count in counts.items() if kind == 'skip')
-        called = counts['locus', 'called']
-        skipped = sum(count for _, count in reasons)
+        reasons   = sorted((SKIP_LABELS[reason], count) for (kind, reason), count in counts.items() if kind == 'skip')
+        called    = counts['locus', 'called']
+        skipped   = sum(count for _, count in reasons)
         attempted = called + counts['locus', 'no_call']
         print(f'Loci in catalog selection {called + skipped} | Attempted {attempted} | Called {called} | Skipped {skipped}', file=log)
         for reason, count in reasons:

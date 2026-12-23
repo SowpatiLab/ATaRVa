@@ -17,6 +17,7 @@ from ATARVA.baseline      import Cooper, init_shared_progress
 from ATARVA.debug_log     import finish_debug_log
 from ATARVA.readers       import check_alnfile
 from ATARVA.vcf_writer    import set_info_mp_cutoff
+from ATARVA.genotype_utils import contig_ploidy
 
 # --- Constants ---
 FORMAT_MAP = {
@@ -29,16 +30,6 @@ DEFAULT_MAX_READS    = 100
 DEFAULT_AMPMAX_READS = 5000
 DEFAULT_FLANK        = 10
 PROGRESS_POLL        = 0.5   # seconds between progress-bar refreshes in multi-thread mode
-
-
-def is_y_contig(contig):
-    name = contig.casefold()
-    if name in {'y', 'chry'} or name.startswith(('chry_', 'y_')):
-        return True
-    # RefSeq and GenBank accessions for GRCh37/38 and T2T-Y.
-    accession, dot, version = name.partition('.')
-    return (accession in {'nc_000024', 'cm000686', 'nc_060948', 'cp086569'}
-            and (not dot or version.isdecimal()))
 
 
 def genotype_parser(subparsers):
@@ -65,7 +56,7 @@ def genotype_parser(subparsers):
     opt.add_argument('-o', '--vcf',      metavar='<FILE>', default='',    help='output VCF filename; with multiple samples, create a directory (use the filename stem if a suffix is given) [default: {input_bam_stem}.vcf in the working directory]')
     opt.add_argument('--aln-format',     metavar='<STR>',  default='bam', help='alignment format [bam | cram] [default: bam]; convert SAM to indexed BAM first')
     opt.add_argument('--contigs',        nargs='+',        help='contigs to genotype e.g. chr1 chr12 [default: all]')
-    opt.add_argument('--karyotype',      metavar='<STR>',  nargs='+', help='sample karyotypes e.g. XY XX [default: all XX]; skip chromosome Y for XX samples; the number of karyotypes and order must match the --bam order')
+    opt.add_argument('--karyotype',      metavar='<STR>',  nargs='+', help='one XX or XY per BAM in --bam order (case-insensitive) [default: all XX]')
 
     # Read filtering
     opt.add_argument('--map-qual',       metavar='<INT>',   type=int,   default=5,    help='minimum mapping quality [default: 5]')
@@ -109,6 +100,31 @@ def genotype_parser(subparsers):
         sys.exit()
 
     parser.set_defaults(func=genotype_run)
+
+
+def parse_karyotypes(values, sample_count):
+    """Return one XY flag per input alignment, defaulting to XX."""
+    if values is None:
+        return [False] * sample_count
+    if len(values) != sample_count:
+        sys.exit(f'Error: --karyotype requires one value per --bam input '
+                 f'(expected {sample_count}, received {len(values)}).')
+
+    flags = []
+    for index, value in enumerate(values, start=1):
+        label = value.upper()
+        if label not in ('XX', 'XY'):
+            sys.exit(f'Error: invalid --karyotype {value!r} for sample {index}. Expected XX or XY.')
+        flags.append(label == 'XY')
+    return flags
+
+
+def count_loci(tbx, contigs):
+    """Count loci on the contigs selected for this sample."""
+    total_loci = 0
+    for contig in contigs:
+        total_loci += sum(1 for _ in tbx.fetch(contig))
+    return total_loci
 
 
 def splitregions_density(tbx, contigs, total_loci, threads, read_size, flank):
@@ -262,6 +278,8 @@ def genotype_run(args) -> None:
     """
     start_time = ti.default_timer()
 
+    args.karyotype = parse_karyotypes(args.karyotype, len(args.bam))
+
     # --- file validation ---
     fasta_check(args.fasta)
     tabix_check(args.regions, args.contigs)
@@ -291,19 +309,12 @@ def genotype_run(args) -> None:
     base_output = resolve_output_path(args.vcf) if output_dir is None else str(output_dir)
 
     # --- tabix region processing ---
-    with pysam.TabixFile(args.regions) as tbx:
-        args.contigs = sorted(args.contigs or tbx.contigs)
-        locus_counts = {contig: sum(1 for _ in tbx.fetch(contig)) for contig in args.contigs}
-
-    if sum(locus_counts[contig] for contig in args.contigs) < args.threads:
-        args.threads = 1
-
-    # --- karyotype setup ---
-    args.karyotype = (
-        [k == 'XY' for k in args.karyotype]
-        if args.karyotype
-        else [False] * len(args.bam)
-    )
+    if not args.contigs:
+        tbx = pysam.Tabixfile(args.regions)
+        args.contigs = sorted(tbx.contigs)
+        tbx.close()
+    else:
+        args.contigs = sorted(args.contigs)
 
     # --- mode defaults ---
     if args.max_reads is None:
@@ -331,20 +342,19 @@ def genotype_run(args) -> None:
         sample_name = sample_stem(bam_file)
         print(f'Processing sample: {sample_name}\n', file=sys.stderr)
 
+        is_xy = args.karyotype[sample_idx]
         sample_args = copy(args)
-        if not args.karyotype[sample_idx]:
-            skipped = [contig for contig in args.contigs if is_y_contig(contig)]
-            if skipped:
-                print(f'Skipping chromosome Y contigs for XX sample {sample_name} ({", ".join(skipped)})', file=sys.stderr)
-                sample_args.contigs = [contig for contig in args.contigs if contig not in skipped]
-        total_loci = sum(locus_counts[contig] for contig in sample_args.contigs)
-        if total_loci < sample_args.threads:
-            sample_args.threads = 1
-        threads = sample_args.threads
+        sample_args.contigs = [contig for contig in args.contigs if contig_ploidy(contig, is_xy) > 0]
+        skipped = sorted(set(args.contigs) - set(sample_args.contigs))
+        if skipped:
+            print(f'Skipping chromosome Y contigs for XX sample {sample_name} ({", ".join(skipped)})', file=sys.stderr)
 
-        avg_read = check_alnfile(bam_file, sample_args) if total_loci else 0
         with pysam.TabixFile(args.regions) as tbx:
-            fetcher = splitregions_density(tbx, sample_args.contigs, total_loci, threads, avg_read, args.flank)
+            total_loci = count_loci(tbx, sample_args.contigs)
+            threads = args.threads if total_loci >= args.threads else 1
+            sample_args.threads = threads
+            avg_read = check_alnfile(bam_file, sample_args) if total_loci else 0
+            fetcher = splitregions_density(tbx, sample_args.contigs, total_loci, threads, avg_read, sample_args.flank)
 
         # resolve per-sample output path
         if output_dir is not None:
