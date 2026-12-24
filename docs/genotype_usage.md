@@ -207,6 +207,8 @@ Optional arguments:
                         number of worker processes [default: 1]
   --mem <GB>            shared genotyping memory budget in decimal GB. Choose
                         a safe value below available RAM and any job limit.
+                        Reserves an estimated 480 MB per worker before
+                        budgeting POA.
   -log, --debug-mode    write locus diagnostics to <output_stem>_debug.log.gz and
                         allele-length histograms to the VCF
   --detailed            write per-read allele, methylation, and strand
@@ -369,9 +371,11 @@ Number of worker processes. Overlapping loci are kept together, so some workers 
 
 Set a shared genotyping memory budget as a positive number in decimal GB, where 1 GB is 1,000,000,000 bytes. Choose a safe value below the RAM available on your server or personal computer and below any scheduler allocation limit.
 
-ATaRVa samples resident memory across workers, including buffered read, locus, and SNP data. The remaining budget is available for estimated abPOA allocations. When all reads in an allele group exceed that budget, ATaRVa tries POA with a subset centered on the median length after outlier filtering. If subset POA is unavailable, it uses a majority consensus from reads of the selected median length. A group that fits waits when other active POA jobs are using the available memory. Temporary aligners release their alignment buffers when finished.
+ATaRVa subtracts 480 MB per worker for buffered read, locus, SNP, and other worker data. The remaining memory is the sample-wide POA budget. An abPOA alignment can run concurrently if its estimate fits within one worker's equal share. A larger alignment takes the shared alignment lock and waits for running POAs to finish before using up to the sample-wide budget. Temporary aligners release their buffers before another POA can use that memory.
 
-The budget guides POA decisions using memory snapshots and allocation estimates. The scheduler or operating system controls the job's actual memory limit. Omitting `--mem` uses the default 8 GiB per-allele POA cutoff.
+If all reads in an allele group exceed the sample-wide POA budget, ATaRVa acquires exclusive access before selecting a subset centered on the median length after outlier filtering. It aligns the subset within the fixed sample-wide budget. If fewer than two reads fit, it uses a majority consensus from reads of the selected median length. The worker count, memory input, and retained reads determine which consensus method is used independently of worker timing.
+
+The worker allowance and POA allocations are estimates. The scheduler or operating system controls the job's actual memory limit. Omitting `--mem` uses the default 8 GiB per-allele POA cutoff.
 
 ### `--debug-mode` or `-log`
 **Default**: *False*<br>

@@ -1,7 +1,6 @@
 from contextlib import contextmanager
-from copy import copy
 import gzip
-from threading import Event, Thread
+from threading import Event, Lock, Thread, current_thread
 from types import SimpleNamespace
 from weakref import WeakSet
 
@@ -180,70 +179,91 @@ def test_poa_subset_keeps_checking_reads_after_one_exceeds_budget():
     assert estimated == 192_000
 
 
-def test_subset_poa_retries_with_less_headroom(monkeypatch):
-    sizes = []
+@pytest.mark.parametrize('total_bytes,limit_bytes,worker_limit_bytes', [
+    (959_999_999, 0, 0),
+    (960_000_000, 0, 0),
+    (960_000_001, 1, 0),
+    (960_008_001, 8001, 4000),
+])
+def test_fixed_poa_budget(total_bytes, limit_bytes, worker_limit_bytes):
+    budget = PoaMemoryBudget(total_bytes, workers=2)
+    assert budget.limit_bytes == limit_bytes
+    assert budget.worker_limit_bytes == worker_limit_bytes
 
-    @contextmanager
-    def reserve(size):
-        sizes.append(size)
-        yield 4000 if size > 4000 else None
 
-    budget = SimpleNamespace(limit_bytes=8000, headroom=lambda: 8000, reserve=reserve)
-    monkeypatch.setattr(consensus, 'worker_poa_budget', lambda: budget)
+def test_poa_selects_subset_after_acquiring_exclusive_budget(monkeypatch):
+    budget = PoaMemoryBudget(960_006_000, workers=2)
+    lock = Lock()
+    select_subset = consensus.select_poa_subset
+    selected = []
+
+    def observe_selection(seqs, lengths, median_len, limit_bytes):
+        assert lock.locked()
+        assert not budget._slots.acquire(block=False)
+        assert limit_bytes == 6000
+        return select_subset(seqs, lengths, median_len, limit_bytes)
 
     def align(seqs, **kwargs):
-        assert seqs == ['A' * 10, 'C' * 10]
+        assert lock.locked()
+        selected.extend(seqs)
         return SimpleNamespace(cons_seq=['subset consensus'])
 
+    monkeypatch.setattr(alignment_memory, 'large_alignment', lambda: lock)
+    monkeypatch.setattr(consensus, 'worker_poa_budget', lambda: budget)
+    monkeypatch.setattr(consensus, 'select_poa_subset', observe_selection)
     monkeypatch.setattr(consensus.pa, 'msa_aligner', lambda **kwargs: SimpleNamespace(msa=align))
-    seqs = [base * 10 for base in 'TGCAN']
+    seqs = [base * 10 for base in 'TGCA']
     assert consensus.consensus_seq_poa(seqs, False, {}) == 'subset consensus'
-    assert sizes == [8000, 4000]
+    assert selected == ['A' * 10, 'C' * 10, 'G' * 10]
+    assert not lock.locked()
 
 
-def test_shared_poa_budget_waits_until_memory_is_released(monkeypatch):
-    budget = PoaMemoryBudget(100, workers=2)
-    waiting, entered = Event(), Event()
-    wait = budget._condition.wait
+def test_large_poa_waits_for_all_small_alignments(monkeypatch):
+    budget = PoaMemoryBudget(960_008_000, workers=2)
+    lock = Lock()
+    large_admitted, large_running = Event(), Event()
+    let_large_finish, small_waiting, small_running = Event(), Event(), Event()
 
-    def observe_wait():
-        waiting.set()
-        return wait()
+    def run_large():
+        with budget.alignment(4001):
+            large_running.set()
+            let_large_finish.wait(5)
 
-    monkeypatch.setattr(budget._condition, 'wait', observe_wait)
+    def run_small():
+        with budget.alignment(4000):
+            small_running.set()
 
-    def run_alignment():
-        with budget.reserve(60):
-            entered.set()
+    large_worker = Thread(target=run_large, daemon=True)
+    small_worker = Thread(target=run_small, daemon=True)
 
-    worker = Thread(target=run_alignment, daemon=True)
+    @contextmanager
+    def observe_admission():
+        if current_thread() is small_worker:
+            small_waiting.set()
+        with lock:
+            if current_thread() is large_worker:
+                large_admitted.set()
+            yield
+
+    monkeypatch.setattr(alignment_memory, 'large_alignment', observe_admission)
     try:
-        with pytest.raises(RuntimeError, match='alignment failed'), budget.reserve(60):
-            worker.start()
-            assert waiting.wait(5)
-            assert not entered.is_set()
-            raise RuntimeError('alignment failed')
-        assert entered.wait(5)
+        with budget.alignment(4000):
+            with budget.alignment(4000):
+                assert not lock.locked()
+                large_worker.start()
+                assert large_admitted.wait(5)
+                assert not large_running.is_set()
+            assert not large_running.is_set()
+
+        assert large_running.wait(5)
+        small_worker.start()
+        assert small_waiting.wait(5)
+        assert not small_running.is_set()
+        let_large_finish.set()
+        assert small_running.wait(5)
     finally:
-        worker.join(timeout=5)
-
-
-def test_poa_budget_subtracts_resident_memory_from_all_workers(monkeypatch):
-    resident = [SimpleNamespace(rss=20), SimpleNamespace(rss=30)]
-    processes = iter(SimpleNamespace(memory_info=lambda info=info: info) for info in resident)
-    monkeypatch.setattr(alignment_memory, 'Process', lambda: next(processes))
-    first = PoaMemoryBudget(100, workers=2)
-    second = copy(first)
-
-    with first.track_worker(0):
-        with second.track_worker(1):
-            with first.reserve(51) as available:
-                assert available == 50
-            with first.reserve(50) as available:
-                assert available is None
-            resident[1].rss = 45
-            second.refresh(force=True)
-            with first.reserve(36) as available:
-                assert available == 35
-        with first.reserve(80) as available:
-            assert available is None
+        let_large_finish.set()
+        if large_worker.ident is not None:
+            large_worker.join(timeout=5)
+        if small_worker.ident is not None:
+            small_worker.join(timeout=5)

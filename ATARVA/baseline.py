@@ -8,7 +8,7 @@ from tqdm import tqdm
 from sortedcontainers import SortedList
 from collections import Counter, defaultdict
 
-from ATARVA.alignment_memory  import set_worker_alignment_lock, set_worker_poa_budget, worker_poa_budget
+from ATARVA.alignment_memory  import set_worker_alignment_lock, set_worker_poa_budget
 from ATARVA.debug_log         import DebugLog, SKIP_LABELS, debug_log_path
 from ATARVA.decompose         import motif_decomposition, longest_pure_repeat
 from ATARVA.structures        import ReadLocusInfo, LocusInfo, ReadInfo, LocusVariation, ExtendedRead
@@ -325,12 +325,9 @@ class Cooper:
         softclip_mode   = False
         if self.args.use_softclip or self.args.amplicon: softclip_mode = True
         max_left_rescue = DROP_DISTANCE - 1 if softclip_mode else 0
-        poa_budget = worker_poa_budget()
 
         with PysamWarningCapture(os.devnull):   # warnings from pysam/htslib are redirected /dev/null
             for raw_read in self.bam.fetch(chrom, region_start, region_end):
-                if poa_budget is not None: poa_budget.refresh()
-
                 if raw_read.mapping_quality < self.args.map_qual or raw_read.is_secondary: # check the logic here
                     continue
 

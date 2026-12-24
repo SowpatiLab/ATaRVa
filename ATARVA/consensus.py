@@ -127,23 +127,19 @@ def select_poa_subset(seqs, lengths, median_len, limit_bytes):
     return selected, estimated
 
 
-def _try_poa(seqs, amplicon, poa_aligner, estimated_bytes, budget):
-    """Return a consensus, or the updated headroom if the reservation was denied."""
-    lock = large_alignment() if estimated_bytes >= POA_LOCK_BYTES else nullcontext()
-    reservation = budget.reserve(estimated_bytes) if budget is not None else nullcontext()
-    with lock, reservation as available:
-        if available is not None:
-            return None, available
-
+def _run_poa(seqs, amplicon, poa_aligner, estimated_bytes, budget):
+    """Run abPOA, taking the default large-alignment lock when needed."""
+    lock = large_alignment() if budget is None and estimated_bytes >= POA_LOCK_BYTES else nullcontext()
+    with lock:
         sorted_seqs = seq_alter_median(seqs) if amplicon else seq_organiser(seqs)
         cons_algrm = 'MF' if len(seqs) < 7 else 'HB'
-        # abPOA keeps its largest buffer. Release temporary aligners before the reservation ends.
+        # abPOA keeps its largest buffer. Release temporary aligners before returning the POA slots.
         if budget is not None or estimated_bytes >= MAX_CACHED_POA_CELLS * POA_DP_BYTES_PER_CELL:
-            return pa.msa_aligner(cons_algrm=cons_algrm).msa(sorted_seqs, out_cons=True, out_msa=False).cons_seq[0], None
+            return pa.msa_aligner(cons_algrm=cons_algrm).msa(sorted_seqs, out_cons=True, out_msa=False).cons_seq[0]
         aligner = poa_aligner.get(cons_algrm)
         if aligner is None:
             aligner = poa_aligner[cons_algrm] = pa.msa_aligner(cons_algrm=cons_algrm)
-        return aligner.msa(sorted_seqs, out_cons=True, out_msa=False).cons_seq[0], None
+        return aligner.msa(sorted_seqs, out_cons=True, out_msa=False).cons_seq[0]
 
 
 def consensus_seq_poa(seqs, amplicon, poa_aligner, *, locus_key=None, logger=None, read_names=None, allele_group='H1'):
@@ -187,46 +183,48 @@ def consensus_seq_poa(seqs, amplicon, poa_aligner, *, locus_key=None, logger=Non
     estimated_dp_bytes = max(seq_lens) * sum(seq_lens) * POA_DP_BYTES_PER_CELL
     budget = worker_poa_budget()
     skip_bytes = budget.limit_bytes if budget is not None else POA_SKIP_BYTES
+    full_poa = estimated_dp_bytes <= skip_bytes
+    selected, selected_bytes = seqs, estimated_dp_bytes
 
-    if estimated_dp_bytes <= skip_bytes:
-        result, available = _try_poa(seqs, amplicon, poa_aligner, estimated_dp_bytes, budget)
-        if available is None:
-            if logger is not None:
-                logger.debug(
-                    '%s;%s used full POA with %d reads remaining after outlier filtering '
-                    '(lengths %d-%d bp, estimated DP memory %.3g GB).',
-                    locus_key, allele_group, len(seqs), min(seq_lens), max(seq_lens), estimated_dp_bytes / BYTES_PER_GB,
-                    extra={'section': 'Consensus'},
-                )
-            return result
-        skip_bytes = available
-    elif budget is not None:
-        skip_bytes = budget.headroom()
+    # An oversized full estimate takes exclusive access before selecting a
+    # subset, so the full fixed budget is available until abPOA completes.
+    alignment = budget.alignment(estimated_dp_bytes) if budget is not None else nullcontext()
+    with alignment:
+        if not full_poa:
+            selected, selected_bytes = select_poa_subset(seqs, seq_lens, median_len, skip_bytes)
+        if full_poa or len(selected) >= 2:
+            result = _run_poa(selected, amplicon, poa_aligner, selected_bytes, budget)
 
-    # Retry once with a smaller subset if worker RSS grows before the reservation.
-    for _ in range(2):
-        selected, subset_bytes = select_poa_subset(seqs, seq_lens, median_len, skip_bytes)
-        if len(selected) < 2:
-            break
-        result, available = _try_poa(selected, amplicon, poa_aligner, subset_bytes, budget)
-        if available is None:
-            if logger is not None:
-                selected_lengths = [len(seq) for seq in selected]
-                logger.debug(
-                    '%s;%s used subset POA with %d of %d reads remaining after outlier filtering '
-                    '(lengths %d-%d bp, estimated DP memory %.3g GB, full POA estimate %.3g GB).',
-                    locus_key, allele_group, len(selected), len(seqs), min(selected_lengths), max(selected_lengths),
-                    subset_bytes / BYTES_PER_GB, estimated_dp_bytes / BYTES_PER_GB, extra={'section': 'Consensus'},
-                )
-            return result
-        skip_bytes = available
+    if full_poa:
+        if logger is not None:
+            logger.debug(
+                '%s;%s used full POA with %d reads remaining after outlier filtering '
+                '(lengths %d-%d bp, estimated DP memory %.3g GB).',
+                locus_key, allele_group, len(seqs), min(seq_lens), max(seq_lens), estimated_dp_bytes / BYTES_PER_GB,
+                extra={'section': 'Consensus'},
+            )
+        return result
+
+    if len(selected) >= 2:
+        if logger is not None:
+            selected_lengths = [len(seq) for seq in selected]
+            logger.debug(
+                '%s;%s used subset POA with %d of %d reads remaining after outlier filtering '
+                '(lengths %d-%d bp, estimated DP memory %.3g GB). '
+                'Full abPOA would need an estimated %.3g GB (POA budget %.3g GB).',
+                locus_key, allele_group, len(selected), len(seqs), min(selected_lengths), max(selected_lengths),
+                selected_bytes / BYTES_PER_GB, estimated_dp_bytes / BYTES_PER_GB, skip_bytes / BYTES_PER_GB,
+                extra={'section': 'Consensus'},
+            )
+        return result
 
     fseqs = [seq for seq, length in zip(seqs, seq_lens) if length == median_len]
     if logger is not None:
         logger.debug(
-            "%s;%s skipped POA because estimated DP memory (%.3g GB) exceeds the limit (%.3g GB). "
+            "%s;%s skipped POA. Full abPOA would need an estimated %.3g GB for all %d reads "
+            "after outlier filtering (POA budget %.3g GB). "
             "Median-length consensus used %d of %d reads remaining after outlier filtering (median %d bp).",
-            locus_key, allele_group, estimated_dp_bytes / BYTES_PER_GB, skip_bytes / BYTES_PER_GB,
-            len(fseqs), len(seqs), median_len, extra={'section': 'Consensus'},
+            locus_key, allele_group, estimated_dp_bytes / BYTES_PER_GB, len(seqs), skip_bytes / BYTES_PER_GB,
+            len(fseqs), len(seq_lens), median_len, extra={'section': 'Consensus'},
         )
     return ''.join(Counter(bases).most_common(1)[0][0] for bases in zip(*fseqs))

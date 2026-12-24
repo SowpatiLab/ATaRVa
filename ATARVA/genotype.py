@@ -3,7 +3,6 @@ import os
 import shutil
 import timeit as ti
 from copy import copy
-from contextlib import nullcontext
 from decimal import Decimal
 from math import isfinite
 from pathlib import Path
@@ -14,7 +13,7 @@ from concurrent.futures.process import BrokenProcessPool
 from tqdm import tqdm
 import pysam
 
-from ATARVA.alignment_memory import BYTES_PER_GB, PoaMemoryBudget, set_worker_poa_budget, worker_poa_budget
+from ATARVA.alignment_memory import BYTES_PER_GB, PoaMemoryBudget, set_worker_poa_budget
 from ATARVA.readers       import fasta_check, bam_check, tabix_check
 from ATARVA.version       import __version__
 from ATARVA.baseline      import Cooper, init_shared_progress
@@ -93,7 +92,8 @@ def genotype_parser(subparsers):
     opt.add_argument('-t',   '--threads',      metavar='<INT>',     type=int, default=1, help='number of worker processes [default: 1]')
     opt.add_argument('--mem',                  metavar='<GB>',      type=float,          help='shared genotyping memory budget in decimal GB. Choose a safe value below the RAM available '
                                                                                               'on your server or personal computer, including any job allocation limit. '
-                                                                                              'Worker memory reduces the budget available for POA [default: 8 GiB per-allele POA cutoff]')
+                                                                                              'Reserves an estimated 480 MB per worker before budgeting POA '
+                                                                                              '[default: 8 GiB per-allele POA cutoff]')
     opt.add_argument('-log', '--debug-mode',   action='store_true', default=False, help='write locus diagnostics to <output_stem>_debug.log.gz and allele-length histograms to the VCF')
     opt.add_argument('--detailed',       action='store_true', default=False, help='write per-read allele, methylation, and strand information to <output_stem>_reads.tsv.gz')
     opt.add_argument('--strict',         action='store_true', help='retain catalog boundaries; set FV=1 when a flanking insertion would extend the allele [default: False]')
@@ -209,11 +209,9 @@ def worker_init(bam_file, region_ranges, args, out_file, sample_idx, thread_idx)
     :param sample_idx:    sample index
     :param thread_idx:    thread index
     """
-    budget = worker_poa_budget()
-    with budget.track_worker(thread_idx) if budget is not None else nullcontext():
-        worker = Cooper(bam_file, region_ranges, args, out_file, sample_idx, thread_idx)
-        if worker.logger is not None:
-            return worker.logger.counts
+    worker = Cooper(bam_file, region_ranges, args, out_file, sample_idx, thread_idx)
+    if worker.logger is not None:
+        return worker.logger.counts
 
 
 def resolve_output_path(vcf_arg):
@@ -291,7 +289,7 @@ def genotype_run(args) -> None:
     mem_gb = getattr(args, 'mem', None)
     if mem_gb is not None and (not isfinite(mem_gb) or mem_gb <= 0):
         sys.exit('Error: --mem requires a positive, finite number of GB.')
-    poa_limit = int(Decimal(str(mem_gb)) * BYTES_PER_GB) if mem_gb is not None else None
+    memory_limit = int(Decimal(str(mem_gb)) * BYTES_PER_GB) if mem_gb is not None else None
 
     # --- file validation ---
     fasta_check(args.fasta)
@@ -369,7 +367,7 @@ def genotype_run(args) -> None:
             avg_read = check_alnfile(bam_file, sample_args) if total_loci else 0
             fetcher = splitregions_density(tbx, sample_args.contigs, total_loci, threads, avg_read, sample_args.flank)
 
-        poa_budget = PoaMemoryBudget(poa_limit, workers=threads) if poa_limit is not None else None
+        poa_budget = PoaMemoryBudget(memory_limit, workers=threads) if memory_limit is not None else None
 
         # resolve per-sample output path
         if output_dir is not None:

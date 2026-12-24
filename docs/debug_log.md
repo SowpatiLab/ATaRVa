@@ -47,9 +47,9 @@ The log reports each candidate locus tested against the insertion. **Aligned ide
 
 ### Consensus and memory limits
 
-The log reports whether an allele group used full POA, subset POA, or the median-length fallback. Full and subset entries report the number of reads used after outlier filtering, their length range, and the estimated alignment memory in decimal GB. Subset entries also report the estimate for aligning all retained reads.
+The log reports whether an allele group used full POA, subset POA, or the median-length fallback. Full and subset entries report the number of reads used after outlier filtering, their length range, and the estimated alignment memory in decimal GB. When full abPOA is skipped, the entry reports the estimated memory needed to align all retained reads and the budget available for comparison.
 
-The default limit is 8 GiB (`8.59 GB`). With `--mem`, the effective limit is the budget left after accounting for resident worker memory. When full POA exceeds the limit, ATaRVa starts with a median-length read and considers all reads that remain after outlier filtering, closest to the median length first. It adds each read that fits and keeps checking later candidates after a read exceeds the budget. If subset POA is still unavailable, ATaRVa uses a base-by-base majority consensus from reads of the selected median length. The fallback entry reports the full estimate, the effective limit, and the number and length of reads used.
+The default limit is 8 GiB (`8.59 GB`). With `--mem`, the limit for full or subset POA is the sample-wide budget left after subtracting 480 MB per worker. When full POA exceeds the limit, ATaRVa starts with a median-length read and considers all reads that remain after outlier filtering, closest to the median length first. It adds each read that fits and keeps checking later candidates after a read exceeds the budget. If fewer than two reads fit, ATaRVa uses a base-by-base majority consensus from reads of the selected median length. The fallback entry reports the full estimate, the effective limit, and the number and length of reads used.
 
 ## Skipped soft-clip processing
 

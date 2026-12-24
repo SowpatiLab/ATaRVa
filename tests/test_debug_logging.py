@@ -5,12 +5,11 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
-from types import SimpleNamespace
 
 import pysam
 import pytest
 
-from ATARVA import alignment_memory, baseline, consensus, core
+from ATARVA import baseline, consensus, core
 from test_haplotag import build_inputs, make_read, phased_reads
 
 
@@ -107,15 +106,11 @@ def test_no_debug_log_without_debug_mode(tmp_path, debug_inputs):
         assert all(histogram_fields.isdisjoint(record.format) for record in vcf)
 
 
-@pytest.mark.parametrize("mem_args", [[], ["--mem", "0.0012"]])
+@pytest.mark.parametrize("mem_args", [[], ["--mem", "0.4802"]])
 def test_poa_subset_logs_locus(tmp_path, monkeypatch, mem_args):
     fasta, regions, bam = build_inputs(tmp_path, phased_reads(10, 10))
     if not mem_args:
         monkeypatch.setattr(consensus, "POA_SKIP_BYTES", 200_000)
-    else:
-        monkeypatch.setattr(alignment_memory, "Process", lambda: SimpleNamespace(
-            memory_info=lambda: SimpleNamespace(rss=1_000_000),
-        ))
     monkeypatch.setattr(sys, "argv", [
         "atarva", "genotype", "-f", str(fasta), "-r", str(regions), "-b", str(bam),
         "--haplotag", "HP", "--debug-mode", "-o", str(tmp_path / "skip.vcf"), *mem_args,
@@ -125,7 +120,8 @@ def test_poa_subset_logs_locus(tmp_path, monkeypatch, mem_args):
     lines = read_log(tmp_path / "skip_debug.log.gz").splitlines()
     assert [line for line in lines if "used subset POA" in line] == [
         "    H1 used subset POA with 5 of 10 reads remaining after outlier filtering "
-        "(lengths 42-42 bp, estimated DP memory 0.000176 GB, full POA estimate 0.000353 GB)."
+        "(lengths 42-42 bp, estimated DP memory 0.000176 GB). "
+        "Full abPOA would need an estimated 0.000353 GB (POA budget 0.0002 GB)."
     ]
     assert "--- Locus chrT:1000-1030-CAG ---" in lines
     assert "  [Consensus]" in lines
@@ -133,18 +129,15 @@ def test_poa_subset_logs_locus(tmp_path, monkeypatch, mem_args):
 
 @pytest.mark.parametrize("limit,expected", [
     (None, "used full POA with 10 reads"),
-    ("0.0013528", "used full POA with 10 reads"),
-    ("0.001352799", "used subset POA with 9 of 10 reads"),
-    ("0.00107056", "used subset POA with 2 of 10 reads"),
-    ("0.001070559", "skipped POA"),
-    ("0.001035279", "skipped POA"),
+    ("0.4803528", "used full POA with 10 reads"),
+    ("0.480352799", "used subset POA with 9 of 10 reads"),
+    ("0.48007056", "used subset POA with 2 of 10 reads"),
+    ("0.480070559", "skipped POA"),
+    ("0.480035279", "skipped POA"),
 ], ids=['default', 'full-exact', 'full-minus-byte', 'pair-exact', 'pair-minus-byte', 'seed-minus-byte'])
 def test_poa_consensus_at_cli_memory_boundaries(tmp_path, monkeypatch, limit, expected):
     fasta, regions, bam = build_inputs(tmp_path, phased_reads(10, 10))
-    # Ten 42 bp reads cost 352,800 bytes. Two cost 70,560 bytes. The worker's RSS uses 1 MB.
-    monkeypatch.setattr(alignment_memory, "Process", lambda: SimpleNamespace(
-        memory_info=lambda: SimpleNamespace(rss=1_000_000),
-    ))
+    # Ten 42 bp reads cost 352,800 bytes and two cost 70,560 bytes above the 480 MB worker allowance.
     output = tmp_path / "consensus.vcf"
     argv = ["atarva", "genotype", "-f", str(fasta), "-r", str(regions), "-b", str(bam),
             "--haplotag", "HP", "--debug-mode", "-o", str(output)]
@@ -155,9 +148,30 @@ def test_poa_consensus_at_cli_memory_boundaries(tmp_path, monkeypatch, limit, ex
 
     log = read_log(tmp_path / "consensus_debug.log.gz")
     assert f"    H1 {expected}" in log
+    if expected == "skipped POA":
+        assert (
+            "H1 skipped POA. Full abPOA would need an estimated 0.000353 GB for all 10 reads "
+            "after outlier filtering (POA budget "
+        ) in log
     with pysam.VariantFile(str(output)) as vcf:
         record, = vcf
         assert sorted(record.samples[0]["AL"]) == [30, 42]
+
+
+def test_parallel_poa_with_fixed_budget_has_repeatable_output(tmp_path, debug_inputs, monkeypatch):
+    fasta, regions, bam = debug_inputs
+    # After two worker allowances, 10,000 bytes remain. Each locus needs
+    # 8,640 bytes for full POA, above the 5,000-byte concurrent share.
+    args = ["--threads", "2", "--mem", "0.96001", "--debug-mode", "-o", "fixed.vcf"]
+    outputs = []
+    for seed in ("1", "2"):
+        monkeypatch.setenv("PYTHONHASHSEED", seed)
+        run_genotype(tmp_path, fasta, regions, [bam], args)
+        vcf = (tmp_path / "fixed.vcf").read_bytes()
+        log = read_log(tmp_path / "fixed_debug.log.gz")
+        assert log.count("used full POA with 12 reads") == 2
+        outputs.append((vcf, log))
+    assert outputs[0] == outputs[1]
 
 
 def test_oversized_softclip_logs_candidates_outside_processing_window(tmp_path, monkeypatch):
