@@ -9,7 +9,7 @@ from pathlib import Path
 import pysam
 import pytest
 
-from ATARVA import baseline, consensus, core
+from ATARVA import baseline, consensus, core, genotype
 from test_haplotag import build_inputs, make_read, phased_reads
 
 
@@ -106,8 +106,25 @@ def test_no_debug_log_without_debug_mode(tmp_path, debug_inputs):
         assert all(histogram_fields.isdisjoint(record.format) for record in vcf)
 
 
+def test_insufficient_poa_budget_before_file_checks(monkeypatch):
+    from types import SimpleNamespace
+    monkeypatch.setattr(genotype.psutil, "virtual_memory", lambda: SimpleNamespace(available=12_500_000_000))
+    monkeypatch.setattr(sys, "argv", [
+        "atarva", "genotype", "-f", "missing.fa", "-r", "missing.bed.gz", "-b", "missing.bam",
+        "--threads", "8", "--mem", "4.839999999", "-o", "unused.vcf",
+    ])
+    with pytest.raises(SystemExit) as error:
+        core.main()
+    message = str(error.value)
+    assert "POA budget must be at least 1 GB" in message
+    assert "at least 4.84 GB" in message
+    assert "Available RAM on this machine: 12.50 GB" in message
+
+
 @pytest.mark.parametrize("mem_args", [[], ["--mem", "0.4802"]])
 def test_poa_subset_logs_locus(tmp_path, monkeypatch, mem_args):
+    # Allow tiny synthetic alignments to exercise POA selection at byte boundaries.
+    monkeypatch.setattr(genotype, "MIN_POA_BYTES", 1)
     fasta, regions, bam = build_inputs(tmp_path, phased_reads(10, 10))
     if not mem_args:
         monkeypatch.setattr(consensus, "POA_SKIP_BYTES", 200_000)
@@ -136,6 +153,8 @@ def test_poa_subset_logs_locus(tmp_path, monkeypatch, mem_args):
     ("0.480035279", "skipped POA"),
 ], ids=['default', 'full-exact', 'full-minus-byte', 'pair-exact', 'pair-minus-byte', 'seed-minus-byte'])
 def test_poa_consensus_at_cli_memory_boundaries(tmp_path, monkeypatch, limit, expected):
+    # Allow tiny synthetic alignments to exercise POA selection at byte boundaries.
+    monkeypatch.setattr(genotype, "MIN_POA_BYTES", 1)
     fasta, regions, bam = build_inputs(tmp_path, phased_reads(10, 10))
     # Ten 42 bp reads cost 352,800 bytes and two cost 70,560 bytes above the 480 MB worker allowance.
     output = tmp_path / "consensus.vcf"
@@ -160,9 +179,8 @@ def test_poa_consensus_at_cli_memory_boundaries(tmp_path, monkeypatch, limit, ex
 
 def test_parallel_poa_with_fixed_budget_has_repeatable_output(tmp_path, debug_inputs, monkeypatch):
     fasta, regions, bam = debug_inputs
-    # After two worker allowances, 10,000 bytes remain. Each locus needs
-    # 8,640 bytes for full POA, above the 5,000-byte concurrent share.
-    args = ["--threads", "2", "--mem", "0.96001", "--debug-mode", "-o", "fixed.vcf"]
+    # Exactly 1 GB remains after two worker allowances.
+    args = ["--threads", "2", "--mem", "1.96", "--debug-mode", "-o", "fixed.vcf"]
     outputs = []
     for seed in ("1", "2"):
         monkeypatch.setenv("PYTHONHASHSEED", seed)

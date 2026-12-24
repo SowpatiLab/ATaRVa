@@ -205,10 +205,16 @@ Optional arguments:
                         KDE modeling for genotyping [default: False]
   -t <INT>, --threads <INT>
                         number of worker processes [default: 1]
-  --mem <GB>            shared genotyping memory budget in decimal GB. Choose
-                        a safe value below available RAM and any job limit.
-                        Reserves an estimated 480 MB per worker before
-                        budgeting POA.
+  --mem <GB>            Total RAM allocated to this job in decimal GB. Leave
+                        room for the OS and stay within any job limit.
+                        Minimum: 0.48 GB per thread + 1 GB for POA. Example:
+                        --threads 8 --mem 12 leaves 8.16 GB for POA. For 50
+                        equal-length reads per allele, POA budgets of 1, 4 and
+                        9 GB support full alignment of about 1, 2 and 3 kb per
+                        read, respectively. For longer alleles, ATaRVa may use
+                        a subset of reads or majority consensus, which can
+                        reduce accuracy. [default: 8 GiB per-allele POA
+                        cutoff]
   -log, --debug-mode    write locus diagnostics to <output_stem>_debug.log.gz and
                         allele-length histograms to the VCF
   --detailed            write per-read allele, methylation, and strand
@@ -369,7 +375,19 @@ Number of worker processes. Overlapping loci are kept together, so some workers 
 
 ### `--mem`
 
-Set a shared genotyping memory budget as a positive number in decimal GB, where 1 GB is 1,000,000,000 bytes. Choose a safe value below the RAM available on your server or personal computer and below any scheduler allocation limit.
+Specify the RAM allocated to this job in decimal GB (1 GB = 1,000,000,000 bytes). Leave room for the OS and other applications and stay within any scheduler allocation. On a 16 GB machine, for example, `--threads 8 --mem 12` leaves 4 GB for other uses and 8.16 GB for POA.
+
+**Minimum** = `0.48 × requested threads + 1` GB. If less than 1 GB remains for POA, ATaRVa exits before checking input files and reports the minimum budget and currently available machine RAM. The machine reading can exceed a job allocation and does not affect consensus selection.
+
+For 50 equal-length sequences retained per allele, the estimated full abPOA limits are as follows.
+
+| POA budget | Minimum `--mem` with 8 threads for this budget | Length per sequence |
+|---:|---:|---:|
+| 1 GB | 4.84 GB | 1 kb |
+| 4 GB | 7.84 GB | 2 kb |
+| 9 GB | 12.84 GB | 3 kb |
+
+The estimate in bytes is `20 × longest sequence length × sum of sequence lengths`, with lengths in bases. Longer alleles or more reads can trigger subset alignment or majority consensus, which may reduce consensus accuracy.
 
 ATaRVa subtracts 480 MB per worker for buffered read, locus, SNP, and other worker data. The remaining memory is the sample-wide POA budget. An abPOA alignment can run concurrently if its estimate fits within one worker's equal share. A larger alignment takes the shared alignment lock and waits for running POAs to finish before using up to the sample-wide budget. Temporary aligners release their buffers before another POA can use that memory.
 

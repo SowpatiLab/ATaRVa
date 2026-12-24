@@ -11,9 +11,10 @@ from multiprocessing import Pool
 from concurrent.futures import ProcessPoolExecutor, wait, FIRST_COMPLETED
 from concurrent.futures.process import BrokenProcessPool
 from tqdm import tqdm
+import psutil
 import pysam
 
-from ATARVA.alignment_memory import BYTES_PER_GB, PoaMemoryBudget, set_worker_poa_budget
+from ATARVA.alignment_memory import ASSUMED_WORKER_BYTES, BYTES_PER_GB, PoaMemoryBudget, set_worker_poa_budget
 from ATARVA.readers       import fasta_check, bam_check, tabix_check
 from ATARVA.version       import __version__
 from ATARVA.baseline      import Cooper, init_shared_progress
@@ -29,6 +30,7 @@ FORMAT_MAP = {
     'bam' : 'rb'
 }
 
+MIN_POA_BYTES        = BYTES_PER_GB
 DEFAULT_MAX_READS    = 100
 DEFAULT_AMPMAX_READS = 5000
 DEFAULT_FLANK        = 10
@@ -90,10 +92,12 @@ def genotype_parser(subparsers):
     
     # Misc
     opt.add_argument('-t',   '--threads',      metavar='<INT>',     type=int, default=1, help='number of worker processes [default: 1]')
-    opt.add_argument('--mem',                  metavar='<GB>',      type=float,          help='shared genotyping memory budget in decimal GB. Choose a safe value below the RAM available '
-                                                                                              'on your server or personal computer, including any job allocation limit. '
-                                                                                              'Reserves an estimated 480 MB per worker before budgeting POA '
-                                                                                              '[default: 8 GiB per-allele POA cutoff]')
+    opt.add_argument('--mem',                  metavar='<GB>',      type=float,          help=(
+        'Total RAM allocated to this job in decimal GB. Leave room for the OS and stay within any job limit. '
+        'Minimum: 0.48 GB per thread + 1 GB for POA. Example: --threads 8 --mem 12 leaves 8.16 GB for POA. '
+        'For 50 equal-length reads per allele, POA budgets of 1, 4 and 9 GB support full alignment of about '
+        '1, 2 and 3 kb per read, respectively. For longer alleles, ATaRVa may use a subset of reads or majority consensus, '
+        'which can reduce accuracy. [default: 8 GiB per-allele POA cutoff]'))
     opt.add_argument('-log', '--debug-mode',   action='store_true', default=False, help='write locus diagnostics to <output_stem>_debug.log.gz and allele-length histograms to the VCF')
     opt.add_argument('--detailed',       action='store_true', default=False, help='write per-read allele, methylation, and strand information to <output_stem>_reads.tsv.gz')
     opt.add_argument('--strict',         action='store_true', help='retain catalog boundaries; set FV=1 when a flanking insertion would extend the allele [default: False]')
@@ -285,12 +289,26 @@ def genotype_run(args) -> None:
     """
     start_time = ti.default_timer()
 
-    args.karyotype = parse_karyotypes(args.karyotype, len(args.bam))
     mem_gb = getattr(args, 'mem', None)
     if mem_gb is not None and (not isfinite(mem_gb) or mem_gb <= 0):
         sys.exit('Error: --mem requires a positive, finite number of GB.')
     memory_limit = int(Decimal(str(mem_gb)) * BYTES_PER_GB) if mem_gb is not None else None
 
+    if memory_limit is not None:
+        overhead = ASSUMED_WORKER_BYTES * args.threads
+        if memory_limit - overhead < MIN_POA_BYTES:
+            try:
+                available = f'{psutil.virtual_memory().available / BYTES_PER_GB:.2f} GB'
+            except (OSError, NotImplementedError):
+                available = 'unknown'
+            minimum = (overhead + MIN_POA_BYTES) / BYTES_PER_GB
+            sys.exit(
+                f'Error: POA budget must be at least 1 GB after reserving 480 MB per worker.\n'
+                f'With --threads {args.threads}, increase --mem from {mem_gb} to at least {minimum:.2f} GB '
+                f'or reduce the worker count.\nAvailable RAM on this machine: {available}.'
+            )
+
+    args.karyotype = parse_karyotypes(args.karyotype, len(args.bam))
     # --- file validation ---
     fasta_check(args.fasta)
     tabix_check(args.regions, args.contigs)
