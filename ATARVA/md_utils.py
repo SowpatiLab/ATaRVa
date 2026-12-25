@@ -17,28 +17,35 @@ def mask_indel_snps(read, read_data):
     but are not treated as deletions.
     """
     no_snps = read_data.no_snps
-    intervals = list(no_snps.intervals) if isinstance(no_snps, SnpMask) else [(p, p) for p in no_snps]
-    rpos = read.ref_start
+    bounds  = []        # start, end (exclusive), start, end, ...; the starts come in order, so ranges are merged as they are added
+    last    = 0         # end of the range being extended
+    rpos    = read.ref_start
     for operation, length in read.cigartuples:
-        if operation in (1, 9):
-            intervals.append((max(0, rpos - NO_SNP_RANGE), rpos + NO_SNP_RANGE))
-        elif operation == 2:
-            intervals.append((max(0, rpos - NO_SNP_RANGE), rpos + length + NO_SNP_RANGE))
+        if operation == 0 or operation == 7 or operation == 8 or operation == 3:
             rpos += length
-        elif operation in (0, 3, 7, 8):
+            continue
+        if operation == 2:
+            start = rpos - NO_SNP_RANGE
             rpos += length
-
-    if not intervals and isinstance(no_snps, SnpMask):
-        return no_snps
-
-    intervals.sort()
-    merged = []
-    for start, end in intervals:
-        if merged and start <= merged[-1][1] + 1:
-            merged[-1] = (merged[-1][0], max(end, merged[-1][1]))
+        elif operation == 1 or operation == 9:
+            start = rpos - NO_SNP_RANGE
         else:
-            merged.append((start, end))
-    read_data.no_snps = SnpMask(tuple(merged))
+            continue
+        end = rpos + NO_SNP_RANGE + 1
+        if bounds and start <= last:
+            bounds[-1] = last = end
+        else:
+            bounds += (start if start > 0 else 0, end)
+            last = end
+
+    if no_snps:         # exclusions recorded before: merge both sets
+        ranges = sorted([*(no_snps.intervals if isinstance(no_snps, SnpMask) else ((p, p) for p in no_snps)),
+                         *((s, e - 1) for s, e in zip(bounds[::2], bounds[1::2]))])
+        bounds = []
+        for first, final in ranges:
+            if bounds and first <= bounds[-1]: bounds[-1] = max(bounds[-1], final + 1)
+            else: bounds += (first, final + 1)
+    read_data.no_snps = SnpMask(tuple(bounds))
     return read_data.no_snps
 
 
@@ -60,74 +67,24 @@ def make_checker(ranges):
     return in_ranges
 
 
-def update_snps(cooper_snp_data, cooper_sorted_snps, cooper_loci_keys, cooper_loci_info, cooper_read_data, cooper_prev_reads,
-                snp_qual_cutoff, is_haploid, read, pos, qpos, insertion_point, from_md=True):
-    """
-    update SNP information in cooper.cooper_snp_data and also for this read in read.snps
-
-    :param cooper:             cooper object
-    :param read:               read object
-    :param pos:                position of SNP on reference
-    :param qpos:               position of SNP on read
-    :param insertion_point:    dictionary of insertion positions and lengths for this read
-    :return:                   None; updates cooper.cooper_snp_data and read.snps in place
-    """
-
-    rpos = 0
-    if from_md:
-        rpos = read.ref_start + pos
-
-        for ins in insertion_point:
-            if ins < rpos:
-                qpos += insertion_point[ins]
-            # elif ins == rpos:
-            #     return  # if the SNP is next to an insertion ignore it
-            elif ins > rpos: break
-    else: rpos = pos
-
-    if rpos in cooper_read_data[read.index].no_snps:
-        return
-    # skip SNPs inside any catalogue locus the read overlaps (read.loci), not just the loci open in this
-    # worker: otherwise the result depends on chunk boundaries and on parsing order
-    in_loci = read.loci_checker
-    if in_loci is None:
-        in_loci = read.loci_checker = make_checker(read.loci)
-    if in_loci(rpos):
-        return
-
-    sub_qval = read.query_qualities[qpos]
-
-    if sub_qval >= snp_qual_cutoff and (not is_haploid):
-        sub_char = read.query_sequence[qpos]
-        cooper_read_data[read.index].snps.add(rpos)
-
-        for read_index in cooper_prev_reads.copy():
-            _read = cooper_read_data[read_index]
-            if _read.start <= rpos <= _read.end and rpos not in _read.snps:
-                cooper_prev_reads.remove(read_index)
-
-        if rpos not in cooper_snp_data:
-            cooper_snp_data[rpos] = SNP(cov = 1, sub = { sub_char: {read.index} }, qual={ read.index: sub_qval })
-            cooper_sorted_snps.add(rpos)
-        else:
-            cooper_snp_data[rpos].cov += 1
-            cooper_snp_data[rpos].qual[read.index] = sub_qval
-            if sub_char in cooper_snp_data[rpos].sub: 
-                cooper_snp_data[rpos].sub[sub_char].add(read.index)
-
-            else: cooper_snp_data[rpos].sub[sub_char] = {read.index}
-    elif not is_haploid:
-        cooper_read_data[read.index].lowq_snps.add(rpos)       # low-quality ALT: unknown, not REF
-
-
 def update_multiple_snps(cooper_snp_data, cooper_sorted_snps, cooper_read_data, cooper_prev_reads,
                          snp_qual_cutoff, is_haploid, read, snp_positions, insertion_point,
                          from_md=True):
+    """
+    Record the substitutions of one read in cooper_snp_data and in the read's data.
+
+    SNPs next to an indel are skipped, and so are SNPs inside any catalogue locus the read overlaps (read.loci), not just
+    the loci open in this worker: otherwise the result depends on chunk boundaries and on parsing order.
+
+    :param snp_positions:      (reference position, read position) of each substitution, in reference order
+    :param insertion_point:    dictionary of insertion positions and lengths for this read; only used with from_md
+    :param from_md:            positions come from an MD tag: relative to the read start and not adjusted for insertions
+    """
     if is_haploid: return
 
     index     = read.index
     rd        = cooper_read_data[index]
-    no_snps   = rd.no_snps
+    masked    = rd.no_snps.bounds
     read_snps = rd.snps
     quals     = read.query_qualities        # pysam builds a new array on every access: hoist
     seq       = read.query_sequence
@@ -157,7 +114,7 @@ def update_multiple_snps(cooper_snp_data, cooper_sorted_snps, cooper_read_data, 
         else:
             rpos = pos
 
-        if rpos in no_snps: continue
+        if bisect_right(masked, rpos) & 1: continue             # next to an indel
 
         if m_starts:
             j = bisect_right(m_starts, rpos) - 1

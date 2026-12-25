@@ -1,4 +1,4 @@
-from ATARVA.md_utils import update_snps, mask_indel_snps
+from ATARVA.md_utils import update_multiple_snps, mask_indel_snps
 from ATARVA.operation_utils import match_jump, N_jump, deletion_jump, insertion_jump, B_jump
 
 def parse_cstag(cooper, read):
@@ -27,7 +27,7 @@ def parse_cstag(cooper, read):
     locus_reached = [False for _ in read.loci_coords]
     locus_boundary_crossed = [[False,False] for _ in read.loci_coords]
 
-    insert_positions = {}
+    snp_positions = []      # (rpos, qpos) of every substitution; recorded after the walk
     N_skip_loci = set()  # set of loci indices for which we skip SNP updates due to N bases in the read sequence
 
     haploid              = cooper.haploid
@@ -85,8 +85,7 @@ def parse_cstag(cooper, read):
             i += 3
 
             match_len = 1
-            update_snps(cooper_snp_data, cooper_sorted_snps, cooper_loci_keys, cooper_loci_info, cooper_read_data, cooper_prev_reads,
-                        snp_qual_cutoff, haploid, read, rpos, qpos, insert_positions, False)
+            snp_positions.append((rpos, qpos))
 
             qpos += match_len; rpos += match_len
             if repeat_index < n_loci and rpos >= loci_coords[repeat_index][0]:
@@ -99,7 +98,6 @@ def parse_cstag(cooper, read):
                 insert += read.cs_tag[i]; insert_len += 1 
                 i += 1
 
-            insert_positions[rpos] = insert_len
             homopolymer_insert = False
             if len(set(read.query_sequence[qpos:qpos+insert_len])) == 1: homopolymer_insert = True
 
@@ -114,7 +112,6 @@ def parse_cstag(cooper, read):
                 insert_len += read.cs_tag[i]
                 i += 1
             insert_len = int(insert_len)
-            insert_positions[rpos] = insert_len
             homopolymer_insert = False
 
             qpos += insert_len
@@ -143,6 +140,9 @@ def parse_cstag(cooper, read):
                 cooper_read_data[read_index].dels.extend([rpos, rpos + deletion_len])
             rpos += deletion_len
             repeat_index += N_jump(read, rpos, qpos, deletion_len, repeat_index, locus_query_range, flank_query_range, locus_reached, locus_boundary_crossed, N_skip_loci)
+
+    update_multiple_snps(cooper_snp_data, cooper_sorted_snps, cooper_read_data, cooper_prev_reads,
+                         snp_qual_cutoff, haploid, read, snp_positions, None, from_md=False)
 
     num_read_loci = len(read.loci_coords)
     for idx, locus_key in enumerate(read.loci_keys):

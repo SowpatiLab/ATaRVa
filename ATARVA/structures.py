@@ -1,4 +1,4 @@
-from bisect import bisect_left
+from bisect import bisect_right
 from dataclasses import dataclass, field
 import numpy as np
 import pysam
@@ -45,13 +45,20 @@ class LocusInfo:
 
 @dataclass(frozen=True, slots=True)
 class SnpMask:
-    """Sorted, disjoint inclusive intervals of excluded reference positions."""
+    """Excluded reference positions as sorted, disjoint, half-open ranges: bounds = (start, end, start, end, ...)."""
 
-    intervals: tuple[tuple[int, int], ...] = ()
+    bounds: tuple[int, ...] = ()
+
+    @property
+    def intervals(self):
+        """The same ranges as inclusive (first, last) pairs."""
+        return tuple((s, e - 1) for s, e in zip(self.bounds[::2], self.bounds[1::2]))
+
+    def __len__(self):
+        return len(self.bounds) // 2
 
     def __contains__(self, position):
-        i = bisect_left(self.intervals, (position + 1,)) - 1
-        return i >= 0 and position <= self.intervals[i][1]
+        return bisect_right(self.bounds, position) & 1 == 1     # odd: after a start, before its end
 
 
 @dataclass(slots=True)
@@ -213,7 +220,6 @@ class ExtendedRead(pysam.AlignedSegment):
         # integer sum is exact, so this equals int(sum(quals)/len(quals))
         ext.mean_qual              = int(int(np.frombuffer(quals, dtype=np.uint8).sum(dtype=np.int64)) / len(quals)) if quals else 0
         ext.loci                   = []
-        ext.loci_checker           = None     # set by update_snps: is a position inside any of read.loci
         ext.loci_coords            = []
         ext.loci_keys              = []
         ext.loci_data              = dict()

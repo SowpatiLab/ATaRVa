@@ -17,7 +17,8 @@ import pysam
 import pytest
 from sortedcontainers import SortedList
 
-from ATARVA.md_utils import update_snps
+from ATARVA.md_utils import update_multiple_snps
+from ATARVA.structures import ReadInfo
 
 REPO = Path(__file__).resolve().parent.parent
 
@@ -148,27 +149,22 @@ def test_snps_inside_loci_never_used(calls):
             assert int(calls[t][start]["SN"]) == len(in_window), (t, start, calls[t][start])
 
 
-# --- unit level: update_snps (cs path) ---
+# --- unit level: update_multiple_snps (cs and MD paths) ---
 
-def _update(read_loci, open_keys, pos):
-    loci_info = {k: SimpleNamespace(start=s, end=e) for k, (s, e) in open_keys.items()}
+def _update(read_loci, pos):
     snp_data, sorted_snps = {}, SortedList()
-    read = SimpleNamespace(index=0, loci=read_loci, loci_checker=None, query_qualities=[30] * 5000, query_sequence="G" * 5000,
-                           ref_start=0)
-    read_data = {0: SimpleNamespace(no_snps=set(), snps=set(), start=0, end=5000)}
-    update_snps(snp_data, sorted_snps, list(open_keys), loci_info, read_data, set(), 20, False, read, pos, pos, {},
-                False)
+    read = SimpleNamespace(index=0, loci=read_loci, query_qualities=[30] * 5000, query_sequence="G" * 5000, ref_start=0)
+    update_multiple_snps(snp_data, sorted_snps, {0: ReadInfo(start=0, end=5000)}, set(), 20, False, read, [(pos, pos)], None,
+                         from_md=False)
     return pos in snp_data
 
 
-def test_update_snps_skips_snp_inside_overlapped_locus_that_is_not_open():
-    """The read overlaps a locus that is not open in this worker (e.g. it belongs to the previous chunk)."""
-    assert not _update(read_loci=[(1000, 1300)], open_keys={}, pos=1150)
+def test_snp_inside_overlapped_locus_is_skipped():
+    """Loci are taken from the read, so this also holds for loci of a neighbouring chunk."""
+    for pos in (1000, 1150, 1300):
+        assert not _update(read_loci=[(500, 600), (1000, 1300)], pos=pos)
 
 
-def test_update_snps_keeps_snp_outside_loci():
-    assert _update(read_loci=[(1000, 1300)], open_keys={"L": (1000, 1300)}, pos=1500)
-
-
-def test_update_snps_skips_snp_inside_open_locus():
-    assert not _update(read_loci=[(1000, 1300)], open_keys={"L": (1000, 1300)}, pos=1150)
+def test_snp_outside_loci_is_kept():
+    for pos in (999, 1301, 1500):
+        assert _update(read_loci=[(500, 600), (1000, 1300)], pos=pos)

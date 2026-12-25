@@ -1,4 +1,5 @@
 """Equivalent alignment encodings must exclude the same SNP evidence near indels."""
+import random
 from types import SimpleNamespace
 
 import pysam
@@ -176,3 +177,26 @@ def test_megabase_deletion_uses_one_interval():
     assert mask.intervals == ((107, 1_000_113),)
     assert 106 not in mask and 107 in mask and 500_000 in mask
     assert 1_000_113 in mask and 1_000_114 not in mask
+
+
+def test_mask_matches_its_definition_on_random_cigars():
+    """The mask is built in one pass and relies on ranges coming in reference order; lookups need sorted bounds."""
+    rng = random.Random(3)
+    for _ in range(2000):
+        start = rng.choice((0, 1, 2, 50))
+        cigar = [(rng.choice((0, 0, 1, 1, 2, 2, 3, 4, 5, 7, 8, 9)), rng.choice((0, 1, 2, 3, 6, 7, 8, 30))) for _ in range(rng.randint(1, 25))]
+        earlier = set(rng.sample(range(400), 5)) if rng.random() < 0.2 else set()
+
+        expected, rpos = set(earlier), start
+        for operation, length in cigar:
+            if operation in (1, 9):
+                expected.update(range(max(0, rpos - 3), rpos + 4))
+            elif operation == 2:
+                expected.update(range(max(0, rpos - 3), rpos + length + 4))
+            if operation in (0, 2, 3, 7, 8):
+                rpos += length
+
+        data = ReadInfo(no_snps=set(earlier)) if earlier else ReadInfo()
+        mask = mask_indel_snps(SimpleNamespace(ref_start=start, cigartuples=cigar), data)
+        assert list(mask.bounds) == sorted(set(mask.bounds)), (start, cigar)
+        assert {p for p in range(max(rpos, 400) + 10) if p in mask} == expected, (start, cigar)
