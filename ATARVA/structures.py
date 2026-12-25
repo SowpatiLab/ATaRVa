@@ -160,6 +160,11 @@ class SNP:
 
 class ExtendedRead(pysam.AlignedSegment):
 
+    # Plain attributes hide the pysam properties: encoding the sequence into a second BAM record is slow and never needed.
+    # pysam methods that decode the sequence (e.g. modified_bases) must be called on query_source, the original record.
+    query_sequence  = None
+    query_qualities = None
+
     @classmethod
     def from_read(cls, read: pysam.AlignedSegment):
         """Factory method to create ExtendedRead from a pysam read"""
