@@ -1,5 +1,10 @@
+import re
+
 from ATARVA.md_utils import update_multiple_snps, mask_indel_snps
 from ATARVA.operation_utils import match_jump, N_jump, deletion_jump, insertion_jump, B_jump
+
+# one operation and its value; B is for gap in query sequence
+CS_OPERATIONS = re.compile(r"([:=*+\-~B])([^:=*+\-~B]*)")
 
 def parse_cstag(cooper, read):
     """
@@ -10,7 +15,6 @@ def parse_cstag(cooper, read):
     """
 
     if cooper.cooper_sorted_snps == None: cooper.cooper_sorted_snps = []
-    operations = {':', '-', '+', '*', '=', '~', 'B'}  # operations in cs tag; B is for gap in query sequence
 
     rpos = read.ref_start   # NOTE: The coordinates are 1 based in SAM
     qpos = 0                # starts from 0 the sub string the read sequence in python
@@ -56,34 +60,23 @@ def parse_cstag(cooper, read):
     if read.cigartuples[0][0] == 4:     # adjust of softclip
         qpos += read.cigartuples[0][1]
 
-    i = 0; cs_len = len(read.cs_tag)
-    while i < cs_len:
-        if read.cs_tag[i] == ':':        # sequence match in short CS is followed by the length of match
-            match_len = ''; i += 1
-            while i < cs_len and read.cs_tag[i] not in operations:
-                match_len += read.cs_tag[i]; i += 1
-
-            match_len = int(match_len)
+    for operation, value in CS_OPERATIONS.findall(read.cs_tag):
+        if operation == ':':        # sequence match in short CS is followed by the length of match
+            match_len = int(value)
             qpos += match_len; rpos += match_len
             if repeat_index < n_loci and rpos >= loci_coords[repeat_index][0]:
                 repeat_index += match_jump(read, rpos, qpos, match_len, repeat_index, locus_query_range, flank_query_range,
                                            locus_reached, locus_boundary_crossed)
 
-        elif read.cs_tag[i] == '=':      # sequence match in long CS is followed by nucs which are matching       
-            match_len = 0; i += 1
-            while i < cs_len and read.cs_tag[i] not in operations:
-                match_len += 1; i += 1
-
+        elif operation == '=':      # sequence match in long CS is followed by nucs which are matching       
+            match_len = len(value)
             qpos += match_len; rpos += match_len
             if repeat_index < n_loci and rpos >= loci_coords[repeat_index][0]:
                 repeat_index += match_jump(read, rpos, qpos, match_len, repeat_index, locus_query_range, flank_query_range,
                                            locus_reached, locus_boundary_crossed)
 
 
-        elif read.cs_tag[i] == '*':      # substitution of a base; is followed by reference and substituted base
-            ref_nuc, sub_nuc = read.cs_tag[i+1], read.cs_tag[i+2]
-            i += 3
-
+        elif operation == '*':      # substitution of a base; is followed by reference and substituted base
             match_len = 1
             snp_positions.append((rpos, qpos))
 
@@ -92,11 +85,8 @@ def parse_cstag(cooper, read):
                 repeat_index += match_jump(read, rpos, qpos, match_len, repeat_index, locus_query_range, flank_query_range,
                                            locus_reached, locus_boundary_crossed)
 
-        elif read.cs_tag[i] == '+':      # insertion; is followed by the inserted bases
-            insert = ''; insert_len = 0; i += 1
-            while i < cs_len and read.cs_tag[i] not in operations:
-                insert += read.cs_tag[i]; insert_len += 1 
-                i += 1
+        elif operation == '+':      # insertion; is followed by the inserted bases
+            insert_len = len(value)
 
             homopolymer_insert = False
             if len(set(read.query_sequence[qpos:qpos+insert_len])) == 1: homopolymer_insert = True
@@ -106,23 +96,16 @@ def parse_cstag(cooper, read):
                 repeat_index += insertion_jump(read, rpos, qpos, insert_len, homopolymer_insert, repeat_index, locus_query_range, flank_query_range,
                                                locus_reached, locus_boundary_crossed, left_flank_insertions, right_flank_insertions)
 
-        elif read.cs_tag[i] == 'B':      # insertion; is followed by the inserted bases
-            insert_len = ''; i += 1
-            while i < cs_len and read.cs_tag[i] not in operations:
-                insert_len += read.cs_tag[i]
-                i += 1
-            insert_len = int(insert_len)
+        elif operation == 'B':      # insertion; is followed by the inserted bases
+            insert_len = int(value)
             homopolymer_insert = False
 
             qpos += insert_len
             repeat_index += B_jump(read, rpos, qpos, insert_len, homopolymer_insert, repeat_index, locus_query_range, flank_query_range,
                                            locus_reached, locus_boundary_crossed, left_flank_insertions, right_flank_insertions)
 
-        elif read.cs_tag[i] == '-':      # deletion; is followed by the deleted bases
-            deletion = ''; deletion_len = 0; i += 1
-            while i < cs_len and read.cs_tag[i] not in operations:
-                deletion += read.cs_tag[i]; deletion_len += 1
-                i += 1
+        elif operation == '-':      # deletion; is followed by the deleted bases
+            deletion_len = len(value)
             if not haploid:
                 cooper_read_data[read_index].dels.extend([rpos, rpos + deletion_len])
             rpos += deletion_len
@@ -130,12 +113,8 @@ def parse_cstag(cooper, read):
                 repeat_index += deletion_jump(read, rpos, qpos, deletion_len, repeat_index, locus_query_range, flank_query_range,
                                               locus_reached, locus_boundary_crossed, left_flank_deletions, right_flank_deletions)
 
-        elif read.cs_tag[i] == '~':      # deletion; is followed by the deleted bases
-            deletion_len = ''; i += 1
-            while i < cs_len and read.cs_tag[i] not in operations:
-                deletion_len += read.cs_tag[i]
-                i += 1
-            deletion_len = int(deletion_len)
+        elif operation == '~':      # deletion; is followed by the deleted bases
+            deletion_len = int(value)
             if not haploid:
                 cooper_read_data[read_index].dels.extend([rpos, rpos + deletion_len])
             rpos += deletion_len
