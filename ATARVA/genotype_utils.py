@@ -44,7 +44,6 @@ def phase_with_snps(cooper, locus_key):
     return min_snp
 
 
-
 def contig_ploidy(contig: str, is_xy: bool) -> int:
     """Treat underscore-suffixed contigs like their parent chromosome."""
     name = contig.partition('_')[0].upper()
@@ -65,20 +64,37 @@ def analyse_genotype(cooper, locus_key):
 
     locus      = cooper.cooper_loci_info[locus_key]
     locus_data = cooper.cooper_loci_data[locus_key]
+    logger = cooper.logger
+
+    if logger is not None and cooper.args.haplotag:
+        logger.debug('Read haplotags did not resolve two groups in a shared phase set.', extra={'section': 'Genotyping'})
 
     if cooper.haploid:
+        if logger is not None:
+            logger.debug('Method K-means length clustering for a haploid locus', extra={'section': 'Genotyping'})
         length_genotyper(cooper, locus_key)
         return
 
     min_snp = phase_with_snps(cooper, locus_key)
 
     if not locus_data.is_genotyped: # if the loci has no significant snps
+        if logger is not None:
+            reason = 'Too few informative SNPs' if min_snp == -1 else 'Insufficient read support for SNP phasing'
+            logger.debug('%s. Falling back to length clustering.', reason, extra={'section': 'Genotyping'})
         if cooper.args.amplicon:
+            if logger is not None:
+                logger.debug('Method KDE length clustering', extra={'section': 'Genotyping'})
             length_genotyper_kde(cooper, locus_key)
         if not locus_data.is_genotyped: # if the loci has significant snps but not enough to haplotype
+            if logger is not None:
+                if cooper.args.amplicon:
+                    logger.debug('KDE clustering did not resolve a call.', extra={'section': 'Genotyping'})
+                logger.debug('Method HDBSCAN length and edit-distance clustering', extra={'section': 'Genotyping'})
             length_genotyper_hdbscan(cooper, locus_key)
         return
 
+    if logger is not None:
+        logger.debug('Method SNP phasing using %d SNPs', locus_data.n_phasing_snps, extra={'section': 'Genotyping'})
     if min_snp != -1:
         snp_left_boundary = locus.start - max(cooper.args.snp_dist, cooper.args.snp_dist_max)
         min_idx = 0
@@ -94,7 +110,10 @@ def analyse_genotype(cooper, locus_key):
         hap_reads   = sorted(hap_reads)
         phased_reads |= set(hap_reads)
         hap_lengths = locus_data.hap_alen_sets[i]
-        ALT, allele_length = alt_sequence(locus_data.read_aseqs, hap_reads, cooper.args.amplicon, cooper.poa_aligner)
+        ALT, allele_length = alt_sequence(
+            locus_data.read_aseqs, hap_reads, cooper.args.amplicon, cooper.poa_aligner,
+            locus_key=locus_key, logger=logger, read_names=locus_data.read_names, allele_group=f'H{i + 1}',
+        )
         lower, upper = (round(x) for x in np.percentile(np.array(hap_lengths), [2.5, 97.5]))
         ucluster = [str(a) for a in sorted([x for x in hap_lengths if x < lower or x > upper])]
         if i == 0:

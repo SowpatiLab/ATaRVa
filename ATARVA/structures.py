@@ -1,3 +1,4 @@
+from bisect import bisect_left
 from dataclasses import dataclass, field
 import numpy as np
 import pysam
@@ -42,6 +43,17 @@ class LocusInfo:
         self.length       = self.end - self.start
         self.motif_length = len(self.motif)
 
+@dataclass(frozen=True, slots=True)
+class SnpMask:
+    """Sorted, disjoint inclusive intervals of excluded reference positions."""
+
+    intervals: tuple[tuple[int, int], ...] = ()
+
+    def __contains__(self, position):
+        i = bisect_left(self.intervals, (position + 1,)) - 1
+        return i >= 0 and position <= self.intervals[i][1]
+
+
 @dataclass(slots=True)
 class ReadInfo:
     start:       int   = 0
@@ -50,7 +62,7 @@ class ReadInfo:
     snps:        set   = field(default_factory=set)
     ref_snps:    set   = field(default_factory=set)
     dels:        set   = field(default_factory=list)
-    no_snps:     set   = field(default_factory=set)
+    no_snps:     SnpMask = SnpMask()
     lowq_snps:   set   = field(default_factory=set)    # ALT bases below --snp-qual: neither ALT nor REF at these SNPs
     methylation: list  = field(default_factory=list)
     mean_qual:   int   = 0
@@ -152,7 +164,7 @@ class ExtendedRead(pysam.AlignedSegment):
     def from_read(cls, read: pysam.AlignedSegment):
         """Factory method to create ExtendedRead from a pysam read"""
         ext        = cls()
-        ext._read  = read
+        ext.query_source = read
 
         # fetch each pysam value once (several getters rebuild objects on every access)
         seq        = read.query_sequence
@@ -180,17 +192,10 @@ class ExtendedRead(pysam.AlignedSegment):
         ext.template_length           = read.template_length
         ext.query_qualities           = quals
         ext.tags                      = read.tags
-        ext.has_tag                   = read.has_tag
         if read.has_tag('cs'):
             ext.cs_tag            = read.get_tag('cs')
         if read.has_tag('MD'):
             ext.md_tag            = read.get_tag('MD')
-        # modified_bases parses MM/ML on every access: only needed for SA reads, and empty without MM/Mm tags
-        ext.mod_bases             = None
-        if read.has_tag('SA') and (read.has_tag('MM') or read.has_tag('Mm')):
-            mod_bases = read.modified_bases
-            if mod_bases:
-                ext.mod_bases     = mod_bases
 
         # custom attributes
         ext.index                  = None

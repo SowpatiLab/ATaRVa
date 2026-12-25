@@ -122,7 +122,7 @@ def parse_alignment(mode, operations, snps, haploid=False, qual=30):
 @pytest.mark.parametrize('name,operations,snps,expected,mask', CASES, ids=[case[0] for case in CASES])
 def test_indel_masks_apply_before_and_after_indels(mode, name, operations, snps, expected, mask):
     cooper, read = parse_alignment(mode, operations, snps)
-    assert read.no_snps == mask
+    assert {p for start, end in read.no_snps.intervals for p in range(start, end + 1)} == mask
     assert read.snps == expected
     assert set(cooper.cooper_snp_data) == expected
     assert list(cooper.cooper_sorted_snps) == sorted(expected)
@@ -162,9 +162,17 @@ def test_mask_tracks_reference_skips_and_preserves_existing_exclusions():
     read = SimpleNamespace(ref_start=100, cigartuples=[(5, 4), (4, 5), (0, 10), (3, 20),
                                                      (1, 2), (0, 10), (9, 1), (0, 10)])
     data = ReadInfo(no_snps={150})
-    assert mask_indel_snps(read, data) == set(range(127, 134)) | set(range(137, 144)) | {150}
+    assert mask_indel_snps(read, data).intervals == ((127, 133), (137, 143), (150, 150))
 
 
 def test_mask_stops_at_reference_origin():
     read = SimpleNamespace(ref_start=0, cigartuples=[(0, 2), (2, 1), (0, 10)])
-    assert mask_indel_snps(read, ReadInfo()) == set(range(7))
+    assert mask_indel_snps(read, ReadInfo()).intervals == ((0, 6),)
+
+
+def test_megabase_deletion_uses_one_interval():
+    read = SimpleNamespace(ref_start=100, cigartuples=[(0, 10), (2, 1_000_000), (0, 10)])
+    mask = mask_indel_snps(read, ReadInfo())
+    assert mask.intervals == ((107, 1_000_113),)
+    assert 106 not in mask and 107 in mask and 500_000 in mask
+    assert 1_000_113 in mask and 1_000_114 not in mask

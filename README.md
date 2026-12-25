@@ -17,6 +17,7 @@ Long-read sequencing propelled comprehensive analysis of tandem repeats (TRs) in
 ## Documentation
 
 * [`genotype` usage](docs/genotype_usage.md): Inputs, options, examples, and an overview of VCF output fields.
+* [Debug log guide](docs/debug_log.md) explains locus diagnostics, soft-clip skips, and sample summaries.
 * [`merge` usage](docs/merge_usage.md): Options and examples for merging ATaRVa VCF files.
 * [Visualization](docs/visualization.md): Visualizing motif structure and methylation using VisuaMiTRa.
 * [FAQs](docs/FAQs.md): Frequently asked questions about genotyping modes.

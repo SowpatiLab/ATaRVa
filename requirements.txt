@@ -4,6 +4,7 @@ pysam>=0.22.1
 scikit-learn>=1.4.1
 scipy>=1.12.0
 threadpoolctl>=3.3.0
+psutil>=5.9
 tqdm>=4.66.1
 bitarray>=3.0.0
 regex>=2025.9.1

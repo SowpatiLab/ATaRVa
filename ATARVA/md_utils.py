@@ -2,7 +2,7 @@ from sortedcontainers import SortedList
 from bisect import bisect_left, bisect_right
 from itertools import accumulate
 
-from ATARVA.structures import SNP
+from ATARVA.structures import SNP, SnpMask
 
 
 NO_SNP_RANGE = 3
@@ -16,17 +16,30 @@ def mask_indel_snps(read, read_data):
     masks p-3 through p+L+3, inclusive. Reference skips advance the cursor
     but are not treated as deletions.
     """
-    rpos = read.ref_start
     no_snps = read_data.no_snps
+    intervals = list(no_snps.intervals) if isinstance(no_snps, SnpMask) else [(p, p) for p in no_snps]
+    rpos = read.ref_start
     for operation, length in read.cigartuples:
         if operation in (1, 9):
-            no_snps.update(range(max(0, rpos - NO_SNP_RANGE), rpos + NO_SNP_RANGE + 1))
+            intervals.append((max(0, rpos - NO_SNP_RANGE), rpos + NO_SNP_RANGE))
         elif operation == 2:
-            no_snps.update(range(max(0, rpos - NO_SNP_RANGE), rpos + length + NO_SNP_RANGE + 1))
+            intervals.append((max(0, rpos - NO_SNP_RANGE), rpos + length + NO_SNP_RANGE))
             rpos += length
         elif operation in (0, 3, 7, 8):
             rpos += length
-    return no_snps
+
+    if not intervals and isinstance(no_snps, SnpMask):
+        return no_snps
+
+    intervals.sort()
+    merged = []
+    for start, end in intervals:
+        if merged and start <= merged[-1][1] + 1:
+            merged[-1] = (merged[-1][0], max(end, merged[-1][1]))
+        else:
+            merged.append((start, end))
+    read_data.no_snps = SnpMask(tuple(merged))
+    return read_data.no_snps
 
 
 def make_checker(ranges):

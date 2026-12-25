@@ -1,5 +1,33 @@
 ## Changelog
 
+### Unreleased
+
+#### Genotyping and input validation
+
+* Made SNP-based haplotype ordering independent of Python's hash seed by processing alternate bases in a fixed order.
+* Skipped chromosome Y for XX samples, including when `--contigs` selects Y and when `--gvcf` is enabled. The filter applies per sample in mixed XX/XY runs and recognizes `Y`, `chrY`, and their underscore-suffixed contigs regardless of case.
+* Added tabix validation to `genotype` and `merge`. Both commands report which selected contigs are missing from the repeat catalog's index.
+
+#### Memory and alignment
+
+* Replaced the abPOA sequence-length cutoff with a per-allele memory estimate. By default, each allele has an 8 GiB POA budget. Workers share a lock for default-mode POA estimates of at least 1 GiB and use temporary aligners for estimates of at least 8 million cells.
+* Added `genotype --mem` to set a shared memory budget in decimal GB. ATaRVa assumes 480 MB per worker for buffered reads, loci, SNPs, and other worker data. It subtracts those allowances from `--mem` to get the sample-wide POA budget, with a minimum of zero, then divides that budget equally among workers. For example, `--mem 16 -t 8` with eight workers leaves 12.16 GB for POA, or 1.52 GB per worker. POAs that fit within one worker's share can run concurrently. Larger POAs that fit the sample-wide budget take the alignment lock and wait for active POAs to finish. These fixed thresholds make consensus selection independent of worker timing. See the [`--mem` usage guide](genotype_usage.md#--mem).
+* When full POA exceeds the applicable budget, ATaRVa selects reads closest to the median length after outlier filtering, adding each read that fits. With `--mem`, this selection uses the sample-wide budget after acquiring the alignment lock. If fewer than two reads fit, ATaRVa builds a majority consensus from reads of the selected median length.
+* Fixed a native SSW query-profile memory leak and added a Parasail fallback when traceback buffer sizing or alignment scores could exceed SSW's integer limits.
+* Raised the estimated SSW traceback threshold for acquiring the shared alignment lock to 1 GiB.
+* Limited the genotyping and read-retention window to the aligned reference span when either terminal soft clip is 30 kb or longer. Debug logging streams potentially affected loci separately.
+* Reduced supplementary-alignment cache memory by retaining alignment coordinates and CIGAR, keeping an original BAM record only when it can supply the full query for stitching, and parsing modified bases when needed.
+* Stored indel-related SNP exclusions as merged intervals so memory scales with the number of intervals, even for long deletions.
+* Switched flank insertion fit checks to Parasail. Insertions over 30 kb are assigned to the first candidate repeat in catalog order without alignment, and the assignment is recorded in the debug log.
+
+#### Output and diagnostics
+
+* Compressed the `--detailed` per-read report by default as `_reads.tsv.gz`.
+* Wrote one gzip-compressed `_debug.log.gz` per sample. Grouped read support, flank rescue, genotyping decisions, and call outcomes by locus, including skipped loci without VCF records. Added a separate soft-clip section with read names and candidate loci, plus a sample summary with counts by skip reason and rescue method.
+* Logged consensus outliers by read name and allele length. When full abPOA is skipped, the locus log reports the allele group, the estimated memory for aligning all retained reads, the available POA budget in decimal GB, and whether subset POA or median-length consensus was used.
+* Logged each compared flank insertion candidate, including alignment identity, the percentage of the insertion matched, the alignment score, and the highest-scoring locus that passed the fit filters.
+* Added a [debug log guide](debug_log.md) that explains the output and how to interpret its counters.
+
 ### v0.10.0
 
 #### Genotyping and phasing

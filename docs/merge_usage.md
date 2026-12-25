@@ -112,7 +112,7 @@ keep debug histograms, put a debug-enabled VCF first and explicitly include
 
 Contigs missing from every input VCF index are not processed by default,
 including with `--gvcf`. Select them explicitly with `--contigs` to include
-catalog-only loci on those contigs. Requested contigs must exist in the catalog.
+catalog-only loci on those contigs. Merge reports an error if a selected contig is missing from the catalog's tabix index.
 
 Length-based merging preserves `<DEL>` as a zero-length deletion allele.
 Catalog-only gVCF records calculate REFCN as interval length divided by motif

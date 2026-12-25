@@ -6,8 +6,8 @@ import sys
 import pysam
 import pytest
 
+from ATARVA import consensus
 import ATARVA.merge as merge
-from ATARVA.consensus import consensus_seq_poa
 from test_haplotag import build_inputs, make_read
 
 
@@ -109,8 +109,9 @@ def test_split_merge_overlapping_loci(tmp_path, rows, threads):
     assert observed == rows
 
 
-def test_long_consensus_uses_numeric_median_length():
-    assert consensus_seq_poa(['T' * 7001, 'A' * 7100, 'C' * 7200], False, {}) == 'A' * 7100
+def test_long_consensus_uses_numeric_median_length(monkeypatch):
+    monkeypatch.setattr(consensus, 'POA_SKIP_BYTES', 1)
+    assert consensus.consensus_seq_poa(['T' * 7001, 'A' * 7100, 'C' * 7200], False, {}) == 'A' * 7100
 
 
 def test_locus_near_contig_start(tmp_path):

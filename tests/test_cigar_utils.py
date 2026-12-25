@@ -6,6 +6,7 @@ import pytest
 from sortedcontainers import SortedList
 
 from ATARVA.cigar_utils import parse_cigar
+from ATARVA.sa_utils import SupplementaryAlignment, process_upstreamsa
 from ATARVA.structures import ExtendedRead, LocusInfo, ReadInfo, ReadLocusInfo
 
 
@@ -24,6 +25,36 @@ def make_cooper(haploid=False):
         prev_reads=set(),
         ref=SimpleNamespace(fetch=lambda chrom, start, end: "A" * (end - start)),
     )
+
+
+def test_supplementary_cache_preserves_geometry_and_query_source():
+    header = pysam.AlignmentHeader.from_references(["chr1"], [1000])
+    full_query = "CG" * 50
+    upstream = pysam.AlignedSegment.fromstring(
+        f"read1\t0\tchr1\t101\t60\t50M50S\t*\t0\t0\t{full_query}\t{'?' * 100}\tMM:Z:C+m,0;\tML:B:C,240",
+        header,
+    )
+    downstream = pysam.AlignedSegment.fromstring(
+        f"read1\t2048\tchr1\t151\t60\t50H50M\t*\t0\t0\t{full_query[50:]}\t{'?' * 50}",
+        header,
+    )
+    cached = SupplementaryAlignment.from_read(upstream, upstream.cigartuples, upstream)
+    hard_clipped = SupplementaryAlignment.from_read(downstream, downstream.cigartuples, downstream)
+    assert cached.query_source is upstream
+    assert hard_clipped.query_source is None
+    assert hard_clipped.cigartuples == downstream.cigartuples
+
+    read = ExtendedRead.from_read(downstream)
+    cooper = SimpleNamespace(chrom="chr1")
+    reference = SimpleNamespace(fetch=lambda chrom, start, end: full_query[start - 100:end - 100])
+    assert process_upstreamsa(cooper, reference, read, cached, 140, 160)
+    assert read.query_sequence == full_query
+    assert read.query_source is upstream
+    assert read.query_source.modified_bases == {("C", 0, "m"): [(0, 240)]}
+
+    stitched = SupplementaryAlignment.from_read(read, read.cigartuples, read.query_source)
+    assert stitched.cigartuples == [(4, 40), (0, 60)]
+    assert stitched.query_source is upstream
 
 
 def parse_read(cooper, cigar, sequence, qualities=None, index=1, md=None):

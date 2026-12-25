@@ -162,8 +162,8 @@ Optional arguments:
   --contigs CONTIGS [CONTIGS ...]
                         contigs to genotype e.g. chr1 chr12 [default: all]
   --karyotype <STR> [<STR> ...]
-                        sample karyotypes e.g. XY XX [default: all XX]; use XY
-                        for haploid samples; the number of karyotypes and
+                        sample karyotypes e.g. XY XX [default: all XX]; skip
+                        chromosome Y for XX samples; the number of karyotypes and
                         order must match the --bam order
   --map-qual <INT>      minimum mapping quality [default: 5]
   --min-reads <INT>     minimum read coverage at a locus [default: 10]
@@ -205,10 +205,20 @@ Optional arguments:
                         KDE modeling for genotyping [default: False]
   -t <INT>, --threads <INT>
                         number of worker processes [default: 1]
-  -log, --debug-mode    write locus diagnostics to <output_stem>_debug.log and
+  --mem <GB>            Total RAM allocated to this job in decimal GB. Leave
+                        room for the OS and stay within any job limit.
+                        Minimum: 0.48 GB per thread + 1 GB for POA. Example:
+                        --threads 8 --mem 12 leaves 8.16 GB for POA. For 50
+                        equal-length reads per allele, POA budgets of 1, 4 and
+                        9 GB support full alignment of about 1, 2 and 3 kb per
+                        read, respectively. For longer alleles, ATaRVa may use
+                        a subset of reads or majority consensus, which can
+                        reduce accuracy. [default: 8 GiB per-allele POA
+                        cutoff]
+  -log, --debug-mode    write locus diagnostics to <output_stem>_debug.log.gz and
                         allele-length histograms to the VCF
   --detailed            write per-read allele, methylation, and strand
-                        information to <output_stem>_reads.tsv
+                        information to <output_stem>_reads.tsv.gz
   --strict              retain catalog boundaries; set FV=1 when a flanking
                         insertion would extend the allele [default: False]
   --gvcf                gvcf mode: write gVCF output. Include all loci from
@@ -236,12 +246,14 @@ Enables softclipped portions and supplementary alignments during genotyping. Amp
 ### `--contigs`
 **Expects**: *STRING*<br>
 **Default**: *None*<br>
-Specify the chromosome(s) for genotyping; repeat loci on all other chromosomes will be skipped. If no chromosomes are mentioned, repeats on all chromosomes in the BED file will be genotyped. eg: `--contigs chr1 chr12 chr22` will genotype only the repeat loci in these mentioned chromosomes in the BED file.
+Select chromosomes for genotyping with `--contigs`, for example `--contigs chr1 chr12 chr22`. Each requested contig must exist in the repeat catalog's tabix index. If you omit the option, ATaRVa processes all contigs in the catalog.
 
 ### `--karyotype`
 **Expects**: *STRING*<br>
 **Default**: *XX*<br>
 Supply one `XX` or `XY` value per alignment file, in the same order as `--bam`. For `XY` samples, contigs named `X`, `Y`, `chrX`, or `chrY`, `chrX_*` or `chrY_*` are treated as haploid during length genotyping.
+
+For `XX` samples, ATaRVa omits chromosome Y records, including in gVCF output and when Y is selected with `--contigs`. It recognizes `Y`, `chrY`, names beginning with `chrY_` or `Y_`. Matching is case-insensitive.
 
 ### `--map-qual`
 **Expects**: *INTEGER*<br>
@@ -361,17 +373,39 @@ Includes every catalog locus on selected contigs. Uncovered loci have missing GT
 **Default**: *1*<br>
 Number of worker processes. Overlapping loci are kept together, so some workers may have empty chunks.
 
+### `--mem`
+
+Specify the RAM allocated to this job in decimal GB (1 GB = 1,000,000,000 bytes). Leave room for the OS and other applications and stay within any scheduler allocation. On a 16 GB machine, for example, `--threads 8 --mem 12` leaves 4 GB for other uses and 8.16 GB for POA.
+
+**Minimum** = `0.48 × requested threads + 1` GB. If less than 1 GB remains for POA, ATaRVa exits before checking input files and reports the minimum budget and currently available machine RAM. The machine reading can exceed a job allocation and does not affect consensus selection.
+
+For 50 equal-length sequences retained per allele, the estimated full abPOA limits are as follows.
+
+| POA budget | Minimum `--mem` with 8 threads for this budget | Length per sequence |
+|---:|---:|---:|
+| 1 GB | 4.84 GB | 1 kb |
+| 4 GB | 7.84 GB | 2 kb |
+| 9 GB | 12.84 GB | 3 kb |
+
+The estimate in bytes is `20 × longest sequence length × sum of sequence lengths`, with lengths in bases. Longer alleles or more reads can trigger subset alignment or majority consensus, which may reduce consensus accuracy.
+
+ATaRVa subtracts 480 MB per worker for buffered read, locus, SNP, and other worker data. The remaining memory is the sample-wide POA budget. An abPOA alignment can run concurrently if its estimate fits within one worker's equal share. A larger alignment takes the shared alignment lock and waits for running POAs to finish before using up to the sample-wide budget. Temporary aligners release their buffers before another POA can use that memory.
+
+If all reads in an allele group exceed the sample-wide POA budget, ATaRVa acquires exclusive access before selecting a subset centered on the median length after outlier filtering. It aligns the subset within the fixed sample-wide budget. If fewer than two reads fit, it uses a majority consensus from reads of the selected median length. The worker count, memory input, and retained reads determine which consensus method is used independently of worker timing.
+
+The worker allowance and POA allocations are estimates. The scheduler or operating system controls the job's actual memory limit. Omitting `--mem` uses the default 8 GiB per-allele POA cutoff.
+
 ### `--debug-mode` or `-log`
 **Default**: *False*<br>
-Writes `<output_stem>_debug.log` with per-locus flank-insertion statistics and captured alignment-library warnings. Worker logs are merged and temporary fragments removed. A new run replaces the previous log. The log can be empty if no locus has enough read support. It is separate from console output; capture both console streams with `>run.log 2>&1`. The `Elapsed time` label reports wall-clock seconds.
+Writes `<output_stem>_debug.log.gz` with per-locus diagnostics, a separate section for skipped soft clips, and a sample summary. A new run replaces the previous log. The `Elapsed time` label in console output reports wall-clock seconds. For section definitions and commands to read the compressed file, see the [debug log guide](debug_log.md).
 
 Adds the `RAL` and `RAF` FORMAT fields to the VCF with read allele-length histograms for each locus.
 
 ### `--detailed`
 **Default**: *False*<br>
-Writes `<output_stem>_reads.tsv`. This is the current per-read reporting flag;
-the former `--read-level` / `-rl` spellings are not accepted. Motif decomposition
-in this report is computed even without the VCF `--decompose` flag.
+Writes a gzip-compressed TSV to `<output_stem>_reads.tsv.gz`. This is the current
+per-read reporting flag. The former `--read-level` / `-rl` spellings are not accepted.
+Motif decomposition in this report is computed even without the VCF `--decompose` flag.
 
 | Column | Meaning |
 |--------|---------|
@@ -441,7 +475,7 @@ $ atarva genotype -f ref.fa --bam input_sorted.bam -r regions.bed.gz
 atarva genotype -f ref.fa -b input.bam -r regions.bed.gz -o sample.vcf --detailed --debug-mode --decompose --methviz >run.log 2>&1
 ```
 
-This writes `sample.vcf`, `sample_reads.tsv`, `sample_debug.log`, and the
+This writes `sample.vcf`, `sample_reads.tsv.gz`, `sample_debug.log.gz`, and the
 combined console log `run.log`.
 
 For container builds and data-mount examples, see the
@@ -466,7 +500,7 @@ atarva genotype -f ref.fa -b first.bam second.bam -r regions.bed.gz -o results/
 ```
 
 This creates `results/` if needed and writes `results/first.vcf` and
-`results/second.vcf`, plus corresponding `_reads.tsv` and `_debug.log` files
+`results/second.vcf`, plus corresponding `_reads.tsv.gz` and `_debug.log.gz` files
 when requested. For one input, use an existing directory or end the output
 path with a slash to select a directory. Genotype VCFs are plain text. See
 the [merge guide](merge_usage.md#input-requirements) for compression and indexing.
