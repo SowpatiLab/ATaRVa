@@ -221,6 +221,30 @@ def calculate_methylation(cooper, read_indices, read_methylation, consensus_seq)
         return [None, None, None]
 
 
+def length_range(lengths):
+    """
+    2.5th and 97.5th percentiles of allele lengths, rounded.
+
+    Same values as np.percentile(lengths, [2.5, 97.5]), which spends most of its time on setup for lists this short.
+
+    :param lengths: allele lengths of the reads; not empty
+    :return:        [lower, upper]
+    """
+    ordered = sorted(lengths)
+    last    = len(ordered) - 1
+    bounds  = []
+    for fraction in (0.025, 0.975):
+        position = fraction * last
+        i        = int(position)
+        weight   = position - i
+        low      = ordered[i]
+        high     = ordered[i + 1] if i < last else low
+        # numpy interpolates from the nearer neighbour: keep both forms, they can differ in the last digit
+        value    = high - (high - low) * (1 - weight) if weight >= 0.5 else low + (high - low) * weight
+        bounds.append(round(value))
+    return bounds
+
+
 def alt_sequence(read_alleles, hap_reads, amplicon, poa_aligner, *, locus_key=None, logger=None, read_names=None, allele_group='H1'):
     """
     generates alt sequence and reports characteristics

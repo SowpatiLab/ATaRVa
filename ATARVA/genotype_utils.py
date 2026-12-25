@@ -1,11 +1,9 @@
-import numpy as np
-
 from ATARVA.snp_utils           import haplocluster_reads
 from ATARVA.vcf_writer          import write_heterozygous_call
 from ATARVA.length_utils        import length_genotyper, length_genotyper_kde, length_genotyper_hdbscan
 from ATARVA.length_utils        import write_reads_report
 from ATARVA.decompose           import motif_decomposition, longest_pure_repeat
-from ATARVA.sub_operation_utils import alt_sequence, calculate_methylation
+from ATARVA.sub_operation_utils import alt_sequence, calculate_methylation, length_range
 
 # NOTE: after genotyping and haplogrouping, before reporting the locus build the ALT sequence
 #       and calculate methylation level for the haplotypes
@@ -114,7 +112,7 @@ def analyse_genotype(cooper, locus_key):
             locus_data.read_aseqs, hap_reads, cooper.args.amplicon, cooper.poa_aligner,
             locus_key=locus_key, logger=logger, read_names=locus_data.read_names, allele_group=f'H{i + 1}',
         )
-        lower, upper = (round(x) for x in np.percentile(np.array(hap_lengths), [2.5, 97.5]))
+        lower, upper = length_range(hap_lengths)
         ucluster = [str(a) for a in sorted([x for x in hap_lengths if x < lower or x > upper])]
         if i == 0:
             locus_data.gt_aseqs        = (ALT, locus_data.gt_aseqs[1])

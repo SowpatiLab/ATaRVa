@@ -1,5 +1,4 @@
 import gzip
-import numpy    as np
 import pysam
 import sys, os
 
@@ -17,7 +16,7 @@ from ATARVA.vcf_writer        import write_uncovered_call
 from ATARVA.operation_utils   import clean_eqsign_readseq
 from ATARVA.cstag_utils       import parse_cstag
 from ATARVA.cigar_utils       import parse_cigar
-from ATARVA.sub_operation_utils import mm_tag_extract, calculate_methylation, clamp_zero, alt_sequence
+from ATARVA.sub_operation_utils import mm_tag_extract, calculate_methylation, clamp_zero, alt_sequence, length_range
 from ATARVA.locus_utils       import process_locus, break_locuskey
 from ATARVA.genotype_utils    import analyse_genotype, contig_ploidy
 from ATARVA.process_softclips import process_flank_stretches, check_flank
@@ -840,7 +839,7 @@ class Cooper:
                 self.logger.debug('Method homozygous call', extra={'section': 'Genotyping'})
             read_seqs = [read_seqs[rid][0] for rid in locus_data.reads]
             alen_list    = [len(s) for s in read_seqs]
-            lower, upper = (round(x) for x in np.percentile(np.array(alen_list), [2.5, 97.5]))
+            lower, upper = length_range(alen_list)
             ucluster     = [str(a) for a in sorted([x for x in alen_list if x < lower or x > upper])]
 
             seq_counter = {}
@@ -908,14 +907,12 @@ class Cooper:
                 self.logger.debug('Method read haplotags', extra={'section': 'Genotyping'})
             allele_count = {}
             phased_reads = set()
-            alen_lists   = []
 
             for h, hap_reads in enumerate(locus_data.hap_read_sets):
                 phased_reads |= set(hap_reads)
                 seqs      = [read_seqs[rid][0] for rid in hap_reads if read_seqs[rid][0]]
                 alen_list = [len(read_seqs[rid][0]) for rid in hap_reads]
-                alen_lists.append(alen_list)
-                lower, upper = (round(x) for x in np.percentile(np.array(alen_list), [2.5, 97.5]))
+                lower, upper = length_range(alen_list)
                 # lengths of the repeat in reads that are unclustered (i.e., outside the 2.5th and 97.5th percentiles)
                 ucluster     = [str(a) for a in sorted([x for x in alen_list if x < lower or x > upper])]
 
@@ -962,9 +959,6 @@ class Cooper:
                 if self.args.detailed:
                     write_reads_report(self, locus_key, locus_data, hap_reads, f'H{h+1}') # hap_label is 'H1' or 'H2' for heterozygous loci
 
-            (l1, u1) = np.percentile(alen_lists[0], [2.5, 97.5])
-            (l2, u2) = np.percentile(alen_lists[1], [2.5, 97.5])
-            allele_range = f'{l1}-{u1},{l2}-{u2}'
             # lengths of the repeat in reads that are unclustered (i.e., outside the 2.5th and 97.5th percentiles)
             ucluster = [str(len(read_seqs[rid][0])) for rid in locus_data.reads if rid not in phased_reads]
             if ucluster:

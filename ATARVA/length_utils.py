@@ -13,7 +13,7 @@ from scipy.signal      import find_peaks
 from hdbscan           import HDBSCAN
 
 from ATARVA.vcf_writer          import write_homozygous_call, write_heterozygous_call
-from ATARVA.sub_operation_utils import BASE64_CHARS, alt_sequence, calculate_methylation
+from ATARVA.sub_operation_utils import BASE64_CHARS, alt_sequence, calculate_methylation, length_range
 from ATARVA.decompose           import motif_decomposition, longest_pure_repeat
 
 def write_reads_report(cooper, locus_key, locus_data, hap_reads, hap_label):
@@ -126,7 +126,7 @@ def homozygous_call(cooper, locus_key):
     locus_data   = cooper.cooper_loci_data[locus_key]
     hap_reads    = locus_data.hap_read_sets[0]
     hap_lengths  = locus_data.hap_alen_sets[0]
-    lower, upper = (round(x) for x in np.percentile(np.array(hap_lengths), [2.5, 97.5]))
+    lower, upper = length_range(hap_lengths)
     ucluster     = [str(a) for a in sorted([x for x in hap_lengths if x < lower or x > upper])]
 
     ALT, allele_length = alt_sequence(
@@ -181,7 +181,7 @@ def heterozygous_call(cooper, locus_key):
             locus_data.read_aseqs, hap_reads, cooper.args.amplicon, cooper.poa_aligner,
             locus_key=locus_key, logger=cooper.logger, read_names=locus_data.read_names, allele_group=f'H{i + 1}',
         )
-        lower, upper = (round(x) for x in np.percentile(np.array(hap_lengths), [2.5, 97.5]))
+        lower, upper = length_range(hap_lengths)
         ucluster = [str(a) for a in sorted([x for x in hap_lengths if x < lower or x > upper])]
         if i == 0:
             locus_data.gt_aseqs         = (ALT, locus_data.gt_aseqs[1])
@@ -912,14 +912,9 @@ def length_genotyper_kde(cooper, locus_key):
     br     = False
 
     if c1_lengths and c2_lengths:
-        def confidence_interval(data):
-            data = np.array(data)
-            ci   = np.percentile(data, [2.5, 97.5])
-            return [round(ci[0]), round(ci[1])]
-
         def process_conditions(alen_x, alen_y):
             nonlocal br, cutoff
-            min_val, max_val = confidence_interval(alen_y)
+            min_val, max_val = length_range(alen_y)
             min_slide = 10 if min_val * 0.1 > 10 else min_val * 0.1  # max(min_val*0.1, 10)#; maximum length slide is 10
             max_slide = 10 if max_val * 0.1 > 10 else max_val * 0.1  # max(max_val*0.1, 10)#; maximum length slide is 10
             min_bound = min_val - min_slide
