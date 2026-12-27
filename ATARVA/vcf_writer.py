@@ -78,6 +78,8 @@ def vcf_writer(args, out, bam, bam_name):
 
     # command
     vcf_header.add_line(f"##command=ATaRVa_{__version__} {' '.join(sys.argv)}")
+    for line in getattr(args, 'hp_header', ()):
+        vcf_header.add_line(line)
 
     for contig in bam.header['SQ']:
         vcf_header.contigs.add(contig['SN'], length=contig['LN'])

@@ -1,3 +1,4 @@
+import argparse
 import sys
 import os
 import shutil
@@ -21,6 +22,7 @@ from ATARVA.baseline      import Cooper, init_shared_progress
 from ATARVA.debug_log     import finish_debug_log
 from ATARVA.readers       import check_alnfile
 from ATARVA.vcf_writer    import set_info_mp_cutoff
+from ATARVA.length_model  import prepare_model
 from ATARVA.genotype_utils import contig_ploidy
 
 # --- Constants ---
@@ -34,7 +36,20 @@ MIN_POA_BYTES        = BYTES_PER_GB
 DEFAULT_MAX_READS    = 100
 DEFAULT_AMPMAX_READS = 5000
 DEFAULT_FLANK        = 10
+DEFAULT_HP_LOCI      = 10_000
+MIN_HP_LOCI          = 1_000
 PROGRESS_POLL        = 0.5   # seconds between progress-bar refreshes in multi-thread mode
+
+
+def hp_loci_count(value):
+    """Parse --hp-model-loci."""
+    try:
+        count = int(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f'{value!r} is not a whole number')
+    if count < MIN_HP_LOCI:
+        raise argparse.ArgumentTypeError(f'must be at least {MIN_HP_LOCI}')
+    return count
 
 
 def genotype_parser(subparsers):
@@ -79,6 +94,8 @@ def genotype_parser(subparsers):
     opt.add_argument('--cluster-frac',   metavar='<FLOAT>', type=float, default=0.2,  help='minimum fraction of spanning reads supporting each cluster [default: 0.2]')
     opt.add_argument('--hp-stutter-frac', metavar='<FLOAT>', type=float, default=0.30, help='homopolymers, length-based calls: a second allele 1 bp from the main one needs at least this fraction of the clustered reads, else it is treated as stutter (0 = off) [default: 0.30]')
     opt.add_argument('--stutter-frac',   metavar='<FLOAT>', type=float, default=0.25, help='other motifs, length-based calls: a second allele 1 bp or one repeat unit from the main one needs at least this fraction of the clustered reads, else it is treated as stutter (0 = off) [default: 0.25]')
+    opt.add_argument('--hp-model',       metavar='<STR>',   choices=('auto', 'off'), default='auto', help='homopolymer length errors [auto | off]: auto learns them from the sample before genotyping; off skips this step [default: auto]')
+    opt.add_argument('--hp-model-loci',  metavar='<INT>',   type=hp_loci_count, default=DEFAULT_HP_LOCI, help=f'number of reference homopolymers to learn from with --hp-model auto (at least {MIN_HP_LOCI}) [default: {DEFAULT_HP_LOCI}]')
     opt.add_argument('--haplotag',       metavar='<STR>',               default=None, help='haplotag for phasing e.g. HP [default: None]')
 
     # Methylation
@@ -384,6 +401,8 @@ def genotype_run(args) -> None:
             sample_args.threads = threads
             avg_read = check_alnfile(bam_file, sample_args) if total_loci else 0
             fetcher = splitregions_density(tbx, sample_args.contigs, total_loci, threads, avg_read, sample_args.flank)
+
+        sample_args.hp_rates, sample_args.hp_header = prepare_model(bam_file, sample_args)
 
         poa_budget = PoaMemoryBudget(memory_limit, workers=threads) if memory_limit is not None else None
 

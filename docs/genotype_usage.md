@@ -41,7 +41,8 @@ usage: atarva genotype [-h] -f <FILE> -b <FILE> [<FILE> ...] -r <FILE>
                        [--snp-dist-max <INT>] [--snp-count <INT>]
                        [--snp-qual <INT>] [--phased-frac <FLOAT>]
                        [--cluster-frac <FLOAT>] [--hp-stutter-frac <FLOAT>]
-                       [--stutter-frac <FLOAT>] [--haplotag <STR>]
+                       [--stutter-frac <FLOAT>] [--hp-model <STR>]
+                       [--hp-model-loci <INT>] [--haplotag <STR>]
                        [--meth-prob <FLOAT>] [--methviz] [--decompose]
                        [--amplicon] [-t <INT>] [-log] [--detailed] [--strict]
                        [--gvcf] [-v]
@@ -195,6 +196,12 @@ Optional arguments:
                         or one repeat unit from the main one needs at least
                         this fraction of the clustered reads, else it is
                         treated as stutter (0 = off) [default: 0.25]
+  --hp-model <STR>      homopolymer length errors [auto | off]: auto learns
+                        them from the sample before genotyping; off skips this
+                        step [default: auto]
+  --hp-model-loci <INT>
+                        number of reference homopolymers to learn from with
+                        --hp-model auto (at least 1000) [default: 10000]
   --haplotag <STR>      haplotag for phasing e.g. HP [default: None]
   --meth-prob <FLOAT>   min methylation probability [default: 0.5]
   --methviz             write methylation-encoded sequence to VCF [default:
@@ -323,6 +330,18 @@ Applies to homopolymer loci genotyped by allele length (no SNP phasing). When th
 **Expects**: *FLOAT*<br>
 **Default**: *0.25*<br>
 Same rule as `--hp-stutter-frac` for all other motifs: applies when the two clusters' most frequent lengths differ by 1 bp or by one repeat unit. `0` turns the rule off.
+
+### `--hp-model`
+**Expects**: *STRING*<br>
+**Default**: *auto*<br>
+`auto` learns how often this sample's reads get homopolymer lengths wrong, separately for A/T and C/G and for each length range, before genotyping starts. It uses reference homopolymers of at least 7 bp spread over the genome; `--threads` and `--contigs` do not change the result. If the BAM covers only small regions, homopolymers near the catalog loci are used instead. With fewer than 1,000 usable homopolymers a warning is printed, and with fewer than 100 nothing is learned. The step is skipped with `--amplicon` and when the catalog has no homopolymers.
+
+The learned rates are written to the VCF header (`##hp_model` and `##hp_model_rates`). They are not used for genotyping yet, so calls are the same with `auto` and `off`.
+
+### `--hp-model-loci`
+**Expects**: *INTEGER*<br>
+**Default**: *10000*<br>
+Number of reference homopolymers to learn from with `--hp-model auto`; at least 1,000. More loci take proportionally longer.
 
 ### `--haplotag`
 **Expects**: *STRING*<br>
