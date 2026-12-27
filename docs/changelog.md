@@ -4,6 +4,7 @@
 
 #### Genotyping and input validation
 
+* Added a homopolymer length model (`--hp-model`, on by default). It learns the sample's own read length errors before genotyping and uses them to set the allele lengths of SNP-phased homopolymers. Homopolymer calls therefore differ from v0.10.0; `--hp-model off` restores the previous calls. `--hp-model-loci` sets how many homopolymers it learns from.
 * Made SNP-based haplotype ordering independent of Python's hash seed by processing alternate bases in a fixed order.
 * Skipped chromosome Y for XX samples, including when `--contigs` selects Y and when `--gvcf` is enabled. The filter applies per sample in mixed XX/XY runs and recognizes `Y`, `chrY`, and their underscore-suffixed contigs regardless of case.
 * Added tabix validation to `genotype` and `merge`. Both commands report which selected contigs are missing from the repeat catalog's index.

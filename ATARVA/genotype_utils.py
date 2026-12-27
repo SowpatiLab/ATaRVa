@@ -2,6 +2,7 @@ from ATARVA.snp_utils           import haplocluster_reads
 from ATARVA.vcf_writer          import write_heterozygous_call
 from ATARVA.length_utils        import length_genotyper, length_genotyper_kde, length_genotyper_hdbscan
 from ATARVA.length_utils        import write_reads_report
+from ATARVA.length_model        import phased_alleles
 from ATARVA.decompose           import motif_decomposition, longest_pure_repeat
 from ATARVA.sub_operation_utils import alt_sequence, calculate_methylation, length_range
 
@@ -40,6 +41,10 @@ def phase_with_snps(cooper, locus_key):
             for f, v in saved.items(): setattr(locus_data, f, v)
             return -1
     return min_snp
+
+
+def sequence_length(allele):
+    return 0 if allele == '<DEL>' else len(allele)
 
 
 def contig_ploidy(contig: str, is_xy: bool) -> int:
@@ -103,15 +108,28 @@ def analyse_genotype(cooper, locus_key):
             min_idx += 1
         del cooper.cooper_sorted_snps[:min_idx]
 
-    phased_reads = set()
+    phased_reads = set().union(*locus_data.hap_read_sets)
+    alleles = tuple(
+        alt_sequence(
+            locus_data.read_aseqs, sorted(hap_reads), cooper.args.amplicon, cooper.poa_aligner,
+            locus_key=locus_key, logger=logger, read_names=locus_data.read_names, allele_group=f'H{i + 1}',
+        )[0]
+        for i, hap_reads in enumerate(locus_data.hap_read_sets)
+    )
+    hp_rates = getattr(cooper.args, 'hp_rates', None)
+    if hp_rates is not None and locus.motif_length == 1:
+        ungrouped = [locus_data.read_alens[rid][0] for rid in locus_data.reads if rid not in phased_reads]
+        consensus = alleles
+        alleles   = phased_alleles(locus.motif.upper(), consensus, (*locus_data.hap_alen_sets, ungrouped), hp_rates)
+        if logger is not None and alleles != consensus:
+            logger.debug('Homopolymer length model changed the alleles from %s to %s bp',
+                         *(','.join(str(sequence_length(a)) for a in pair) for pair in (consensus, alleles)),
+                         extra={'section': 'Genotyping'})
+
     for i, hap_reads in enumerate(locus_data.hap_read_sets):
         hap_reads   = sorted(hap_reads)
-        phased_reads |= set(hap_reads)
         hap_lengths = locus_data.hap_alen_sets[i]
-        ALT, allele_length = alt_sequence(
-            locus_data.read_aseqs, hap_reads, cooper.args.amplicon, cooper.poa_aligner,
-            locus_key=locus_key, logger=logger, read_names=locus_data.read_names, allele_group=f'H{i + 1}',
-        )
+        ALT, allele_length = alleles[i], sequence_length(alleles[i])
         lower, upper = length_range(hap_lengths)
         ucluster = [str(a) for a in sorted([x for x in hap_lengths if x < lower or x > upper])]
         if i == 0:

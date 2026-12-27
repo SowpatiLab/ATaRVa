@@ -336,7 +336,9 @@ Same rule as `--hp-stutter-frac` for all other motifs: applies when the two clus
 **Default**: *auto*<br>
 `auto` learns how often this sample's reads get homopolymer lengths wrong, separately for A/T and C/G and for each length range, before genotyping starts. It uses reference homopolymers of at least 7 bp spread over the genome; `--threads` and `--contigs` do not change the result. If the BAM covers only small regions, homopolymers near the catalog loci are used instead. With fewer than 1,000 usable homopolymers a warning is printed, and with fewer than 100 nothing is learned. The step is skipped with `--amplicon` and when the catalog has no homopolymers.
 
-The learned rates are written to the VCF header (`##hp_model` and `##hp_model_rates`). They are not used for genotyping yet, so calls are the same with `auto` and `off`.
+At homopolymers where SNPs separate the reads into two haplotypes, these rates decide the allele lengths, and whether the two haplotypes differ at all. ATaRVa still builds a consensus sequence for each haplotype, then adds or removes bases in its longest run of the repeat base to match the chosen length. If the run has an interruption, the rates for its longest unbroken stretch are used. Other motifs, haploid loci, loci phased with `--haplotag`, and loci genotyped from read lengths alone are not affected.
+
+The learned rates are written to the VCF header (`##hp_model` and `##hp_model_rates`). Use `off` for the previous behaviour, where the allele length is the length of the consensus sequence.
 
 ### `--hp-model-loci`
 **Expects**: *INTEGER*<br>
