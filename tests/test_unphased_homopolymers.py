@@ -70,14 +70,13 @@ def test_interruption_survives(monkeypatch, rates):
     assert calls == ["hom"] and data.gt_aseqs[0] == "AAAAAGAAAAAAAAA"
 
 
-def test_interrupted_run_is_scored_by_its_longest_stretch(rates):
-    class Spy:
-        lengths = set()
-        def log_prob(self, base, length):
-            self.lengths.add(length)
-            return rates.log_prob(base, length)
-    lengths, _ = lm.unphased_lengths("A", "A" * 8 + "G" + "A" * 8, [17] * 18 + [18] * 6, Spy())
-    assert lengths == (17, 17) and Spy.lengths == {8, 9}
+def test_several_runs_need_more_evidence_for_two_lengths(rates):
+    reads = [27] * 13 + [26] * 9
+    runs  = "A" * 9 + "G" + "A" * 9 + "G" + "A" * 7
+    def gain(r):
+        return lm.score_lengths("A", [{27: 13, 26: 9}], r).gain
+    assert gain(lm.InterruptedRates(rates, "A", runs)) < gain(lm.InterruptedRates(rates, "A", "A" * 9 + "GC" * 9))
+    assert lm.unphased_lengths("A", runs, reads, rates)[0] == (27, 27)
 
 
 def test_deleted_alleles(monkeypatch, rates):
@@ -92,7 +91,7 @@ def test_deleted_alleles(monkeypatch, rates):
 def test_every_read_is_used_once_and_no_group_is_empty():
     skewed = lm.LengthRates({("AT", n): [0.0] * (lm.MAX_ERROR - 1) + [90.0, 10.0] + [0.0] * (lm.N_BINS - lm.MAX_ERROR - 1)
                              for n in range(7, 40)})             # nearly every read is 1 bp short
-    groups = lm.split_reads("A", [14] * 10 + [15] * 10, (14, 15), 0, skewed)
+    groups = lm.split_reads("A", [14] * 10 + [15] * 10, (14, 15), skewed)
     assert all(groups) and sorted(groups[0] + groups[1]) == list(range(20))
 
 

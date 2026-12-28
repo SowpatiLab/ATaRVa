@@ -570,7 +570,7 @@ def length_genotyper_model(cooper, locus_key, rates):
         )[0]
 
     allele = consensus(reads, 'H1')
-    chosen, outside = unphased_lengths(base, allele, lengths, rates)
+    chosen, rates = unphased_lengths(base, allele, lengths, rates)
     locus_data.gt_depth     = len(reads)
     locus_data.is_genotyped = True
 
@@ -580,7 +580,7 @@ def length_genotyper_model(cooper, locus_key, rates):
         homozygous_call(cooper, locus_key, resize_alleles(base, (allele,), chosen[:1])[0])
         return
 
-    groups = split_reads(base, lengths, chosen, outside, rates)
+    groups = split_reads(base, lengths, chosen, rates)
     locus_data.hap_read_sets = tuple([reads[i] for i in group] for group in groups)
     locus_data.hap_alen_sets = tuple([lengths[i] for i in group] for group in groups)
     alleles = tuple(consensus(group, f'H{i + 1}') for i, group in enumerate(locus_data.hap_read_sets))

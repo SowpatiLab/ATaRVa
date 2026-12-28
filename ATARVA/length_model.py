@@ -17,6 +17,7 @@ from bisect import bisect_left, bisect_right
 from collections import Counter, defaultdict, namedtuple
 from math import exp, log, log1p
 
+import numpy as np
 import pysam
 
 # --- learning set ---
@@ -48,6 +49,7 @@ MAX_CANDIDATES = 7          # most frequent read lengths considered as alleles
 LEARN_GAIN     = 4.0        # score gain needed for two lengths while learning
 PHASED_GAIN    = 0.5        # score gain needed for two lengths when SNPs separated the reads
 UNPHASED_GAIN  = 6.0        # score gain needed for two lengths otherwise
+MIN_ERROR_RUN  = 5          # shorter runs beside the longest one are taken as error-free (bp)
 LOG_HALF       = log(0.5)
 
 REPEATS = re.compile(r'(A{%d,}|C{%d,}|G{%d,}|T{%d,})|(([ACGT]{2,6}?)\3{2,}(?=[ACGT]))' % ((MIN_REPEAT,) * 4))
@@ -71,6 +73,7 @@ class LengthRates:
     def __init__(self, counts):
         """:param counts: {(base class, allele length): [reads per error bin]}"""
         self.reads = {}
+        self.combined = {}                                        # tables of InterruptedRates
         self._tables = {}
         for base in ('AT', 'CG'):
             steps = defaultdict(lambda: [0.0] * N_BINS)
@@ -112,15 +115,18 @@ class LengthRates:
 
     def log_prob(self, base, length):
         """:return: function giving the log probability of a read length if the allele has this length"""
-        table = self.table(base, length)
-        tail  = table[OTHER] + log(MAX_ERROR)
+        return _log_prob(self.table(base, length), length)
 
-        def f(read_length):
-            error = read_length - length
-            if -MAX_ERROR <= error <= MAX_ERROR:
-                return table[error + MAX_ERROR]
-            return tail - 2 * log(abs(error))
-        return f
+
+def _log_prob(table, length):
+    tail = table[OTHER] + log(MAX_ERROR)
+
+    def f(read_length):
+        error = read_length - length
+        if -MAX_ERROR <= error <= MAX_ERROR:
+            return table[error + MAX_ERROR]
+        return tail - 2 * log(abs(error))
+    return f
 
 
 def score_lengths(base, groups, rates, phased=False):
@@ -191,36 +197,59 @@ def resize_alleles(base, alleles, lengths):
     return alleles if None in resized else resized
 
 
-def choose_lengths(base, alleles, read_lengths, rates, min_gain, phased=False):
+class InterruptedRates:
     """
-    One or two allele lengths for a homopolymer.
-
-    Errors depend on the longest unbroken run, so an interrupted repeat is scored without the bases outside it,
-    if the consensus sequences agree on their number.
-
-    :param base:         homopolymer base
-    :param alleles:      consensus sequences
-    :param read_lengths: groups of read lengths, as in score_lengths
-    :param rates:        LengthRates
-    :param min_gain:     score gain needed for two lengths
-    :param phased:       the first two groups were separated by SNPs
-    :return:             (length 1, length 2), equal for one length; and the number of bases outside the run
+    Error rates of a repeat interrupted by other bases, for its total length. The errors of all runs add up;
+    a longer or shorter allele is assumed to differ in the longest run.
     """
-    def lengths(outside):
-        groups = [Counter(max(length - outside, 0) for length in group) for group in read_lengths]
-        score  = score_lengths(base, groups, rates, phased=phased)
-        pair   = (score.single, score.single) if score.pair is None or score.gain < min_gain else score.pair
-        return tuple(length + outside for length in pair)
 
+    def __init__(self, rates, base, seq):
+        """:param seq: consensus sequence of the repeat"""
+        runs = sorted((m.end() - m.start() for m in re.finditer(f'{base}+', seq)), reverse=True)
+        self.rates   = rates
+        self.outside = len(seq) - runs[0]                         # bases outside the longest run
+        self.others  = tuple(run for run in runs[1:] if run >= MIN_ERROR_RUN)
+
+    def _table(self, base, longest):
+        key = base_class(base), min(longest, MAX_LENGTH), self.others
+        if key not in self.rates.combined:
+            errors = np.exp(self.rates.table(base, longest)[:OTHER])
+            for run in self.others:
+                errors = np.convolve(errors, np.exp(self.rates.table(base, run)[:OTHER]))[MAX_ERROR:-MAX_ERROR]
+            self.rates.combined[key] = np.log([*errors, 1 - errors.sum()]).tolist()
+        return self.rates.combined[key]
+
+    def log_prob(self, base, length):
+        """See LengthRates.log_prob; length and read lengths include the other bases."""
+        if length <= self.outside: return self.rates.log_prob(base, length)
+        return _log_prob(self._table(base, length - self.outside), length)
+
+
+def repeat_rates(base, alleles, rates):
+    """
+    Rates for a homopolymer locus: InterruptedRates if its consensus sequences are interrupted in the same way
+    (equal number of bases outside the longest run), otherwise the rates for the whole length.
+    """
     outside = set()
     for seq in alleles:
         start, end = _longest_run(seq, base)
-        outside.add(0 if seq == '<DEL>' else len(seq) - (end - start))
-    outside = outside.pop() if len(outside) == 1 else 0
-    chosen  = lengths(outside)
-    if outside and outside in chosen:                             # the whole repeat may be deleted
-        return lengths(0), 0
-    return chosen, outside
+        outside.add(0 if start == end else len(seq) - (end - start))
+    if len(outside) > 1 or outside == {0}: return rates
+    return InterruptedRates(rates, base, max(alleles, key=len))
+
+
+def choose_lengths(base, groups, rates, min_gain, phased=False):
+    """
+    One or two allele lengths for a homopolymer.
+
+    :param groups:   groups of read lengths, as in score_lengths
+    :param rates:    from repeat_rates
+    :param min_gain: score gain needed for two lengths
+    :param phased:   the first two groups were separated by SNPs
+    :return:         (length 1, length 2), equal for one length
+    """
+    score = score_lengths(base, [Counter(group) for group in groups], rates, phased=phased)
+    return (score.single, score.single) if score.pair is None or score.gain < min_gain else score.pair
 
 
 def phased_alleles(base, alleles, read_lengths, rates):
@@ -234,26 +263,32 @@ def phased_alleles(base, alleles, read_lengths, rates):
     :param rates:        LengthRates
     :return:             sequences of haplotypes 1 and 2
     """
-    lengths, _ = choose_lengths(base, alleles, read_lengths, rates, PHASED_GAIN, phased=True)
+    lengths = choose_lengths(base, read_lengths, repeat_rates(base, alleles, rates), PHASED_GAIN, phased=True)
     return resize_alleles(base, alleles, lengths)
 
 
 def unphased_lengths(base, consensus, read_lengths, rates):
-    """choose_lengths for reads that no SNP separates; consensus is the sequence built from all of them."""
-    return choose_lengths(base, (consensus,), [read_lengths], rates, UNPHASED_GAIN)
+    """
+    Allele lengths for reads that no SNP separates.
+
+    :param consensus: sequence built from all reads
+    :return:          (length 1, length 2), equal for one length; and the rates used, for split_reads
+    """
+    rates = repeat_rates(base, (consensus,), rates)
+    return choose_lengths(base, [read_lengths], rates, UNPHASED_GAIN), rates
 
 
-def split_reads(base, read_lengths, lengths, outside, rates):
+def split_reads(base, read_lengths, lengths, rates):
     """
     Assign each read to the more likely of two allele lengths.
 
     :param read_lengths: list of read lengths
     :param lengths:      the two allele lengths
-    :param outside:      bases outside the longest run, from choose_lengths
+    :param rates:        from unphased_lengths
     :return:             two lists of indices into read_lengths
     """
-    fit = [rates.log_prob(base, length - outside) for length in lengths]
-    second = [fit[1](max(r - outside, 0)) > fit[0](max(r - outside, 0)) for r in read_lengths]
+    fit = [rates.log_prob(base, length) for length in lengths]
+    second = [fit[1](r) > fit[0](r) for r in read_lengths]
     if len(set(second)) == 1:                                     # one-sided errors: use the nearest length
         second = [abs(r - lengths[1]) < abs(r - lengths[0]) for r in read_lengths]
     return tuple([i for i, s in enumerate(second) if s is side] for side in (False, True))

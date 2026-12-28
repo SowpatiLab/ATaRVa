@@ -1,4 +1,5 @@
 """Homopolymer alleles at loci whose reads were separated by SNPs: lengths from the error model, sequence from the consensus."""
+import math
 from types import SimpleNamespace
 
 import pytest
@@ -53,19 +54,37 @@ def test_interruption_survives(rates):
     assert alleles == ("AAAAAGAAAAAAAAAA", "A" * 16)
 
 
-def test_interrupted_run_is_scored_by_its_longest_stretch(rates):
-    class Spy:
-        lengths = set()
-        def log_prob(self, base, length):
-            self.lengths.add(length)
-            return rates.log_prob(base, length)
-    groups = [[17] * 7 + [18], [17] * 11 + [18] * 5, []]
+def errors(rates, base, length):
+    f = rates.log_prob(base, length)
+    return {d: math.exp(f(length + d)) for d in range(-3, 4)}
+
+
+def test_errors_of_all_long_runs_add_up(rates):
+    one   = errors(rates, "A", 8)
+    total = errors(lm.InterruptedRates(rates, "A", "A" * 8 + "G" + "A" * 8), "A", 17)
+    assert total[0] == pytest.approx(sum(one[d] * one[-d] for d in one), abs=0.002)
+    assert total[-1] == pytest.approx(sum(one[d] * one[-1 - d] for d in range(-3, 3)), abs=0.002)
+    assert sum(math.exp(p) for p in lm.InterruptedRates(rates, "A", "A" * 8 + "G" + "A" * 8)._table("A", 8)) == pytest.approx(1)
+
+
+def test_short_runs_and_other_bases_add_no_errors(rates):
+    interrupted = lm.InterruptedRates(rates, "A", "AAAACT" + "A" * 9)
+    assert errors(interrupted, "A", 15) == pytest.approx(errors(rates, "A", 9))
+    assert errors(interrupted, "A", 17) == pytest.approx(errors(rates, "A", 11))     # the longest run changes
+    assert errors(interrupted, "A", 5) == pytest.approx(errors(rates, "A", 5))       # no room for the other bases
+
+
+def test_which_rates_are_used(rates):
+    pure, one = "A" * 17, "A" * 8 + "G" + "A" * 8
+    assert lm.repeat_rates("A", (pure, pure), rates) is rates
+    assert lm.repeat_rates("A", ("<DEL>", pure), rates) is rates
+    assert lm.repeat_rates("A", (pure, one), rates) is rates                         # different interruptions: whole length
+    assert isinstance(lm.repeat_rates("A", (one, one), rates), lm.InterruptedRates)
+
+
+def test_interrupted_alleles_with_noisy_reads_stay_homozygous(rates):
     old = ("A" * 8 + "G" + "A" * 8,) * 2
-    assert lm.phased_alleles("A", old, groups, Spy()) == old
-    assert Spy.lengths == {8, 9}                                 # 17 and 18 minus the 9 bases outside the run
-    Spy.lengths.clear()
-    lm.phased_alleles("A", (old[0], "A" * 17), groups, Spy())    # different interruptions: whole length
-    assert Spy.lengths == {17, 18}
+    assert lm.phased_alleles("A", old, [[17] * 7 + [18], [17] * 11 + [18] * 5, []], rates) == old
 
 
 def test_deleted_allele(rates):
