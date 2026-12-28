@@ -730,68 +730,6 @@ def valid_cs(cs, cigar):
     return (cs_m + cs_x == m_cigar)
 
 
-def _insertion_match_counts(insert, target, query_pos, target_pos, cigar):
-    """
-    Count exact matches and alignment columns from an SSW or Parasail CIGAR.
-
-    :param insert: inserted sequence
-    :param target: target sequence
-    :param query_pos: starting position in the query
-    :param target_pos: starting position in the target
-    :param cigar: CIGAR string from the alignment
-    """
-
-    exact_matches = aligned_columns = 0
-    for op, length in _cigar_tuples(cigar):
-        aligned_columns += length
-        if op == 0:  # M represents both matches and mismatches.
-            query_bases = insert[query_pos:query_pos + length].upper()
-            target_bases = target[target_pos:target_pos + length].upper()
-            exact_matches += sum(q == t for q, t in zip(query_bases, target_bases))
-        if op != 2:  # A deletion does not consume the query.
-            query_pos += length
-        if op != 1:  # An insertion does not consume the target.
-            target_pos += length
-
-    return exact_matches, aligned_columns
-
-
-_FLANK_WINDOWS = ((60, 0.80), (120, 0.75), (250, 0.70), (500, 0.70))
-_MIN_FLANK = 30
-_INITIAL_FLANK = _FLANK_WINDOWS[0][0]
-_AMBIGUITY_RATIO = 0.75
-
-
-def _align_flank(ref, chrom, boundary, clip, offset, *, upstream):
-    """Return inclusive reference/read coordinates and score for a confident flank."""
-    if len(clip) < _MIN_FLANK:
-        return None
-    for width, min_identity in _FLANK_WINDOWS:
-        start = max(0, boundary - width) if upstream else boundary
-        end = boundary if upstream else boundary + width
-        flank = ref.fetch(chrom, start, end)
-        if len(flank) < _MIN_FLANK:
-            break
-        score, second, tb, te, qb, qe, cigar = stripSW(Inputs(clip, flank), False)
-        if score <= 0 or qe - qb + 1 < _MIN_FLANK:
-            continue
-        matches, columns = _insertion_match_counts(flank, clip, qb, tb, cigar)
-        if not columns or matches < min_identity * columns:
-            continue
-
-        # Parasail reports zero when no masked score is available. Check
-        # competing hits outside the primary interval in that case.
-        if not second:
-            second = max(
-                (stripSW(Inputs(part, flank), False)[0]
-                 for part in (clip[:tb], clip[te + 1:]) if part),
-                default=0,
-            )
-        if second < _AMBIGUITY_RATIO * score:
-            return start + qb, start + qe, offset + tb, offset + te, score
-    return None
-
-
 def check_flank(cooper, read, locus_start, locus_end, up_softclip, down_softclip):
     """
     Check and identify flanking sequences of a locus in the softclipped regions.
@@ -805,44 +743,86 @@ def check_flank(cooper, read, locus_start, locus_end, up_softclip, down_softclip
     :return: dict with 'upstream' and 'downstream' coordinates in read, or None if locus not in softclips
     """
 
-    result = {'upstream': None, 'downstream': None}
-    # Keep the original overlap test independent of the alignment retry width.
-    span = _INITIAL_FLANK
-    repeat_length = locus_end - locus_start
-    seq = read.query_sequence
-    if locus_start - _MIN_FLANK < read.ref_start and up_softclip >= _MIN_FLANK:
-        hit = _align_flank(cooper.ref, read.chrom, locus_start, seq[:up_softclip], 0, upstream=True)
-        if hit:
-            result['upstream'] = hit
-            if locus_end + span <= read.ref_start and hit[3] + repeat_length + span <= read.query_start:
-                result['downstream'] = _align_flank(
-                    cooper.ref, read.chrom, locus_end, seq[hit[3] + 1:up_softclip],
-                    hit[3] + 1, upstream=False)
-            else:
-                result['downstream'] = (read.ref_start, read.ref_start, read.query_start, read.query_start, None)
+    NONREP_FLANK = 60
+    MINFLANK     = 30
+    THRESHOLD    = 0.8  # 80% MATCHES THRESHOLD
 
-    if locus_end + _MIN_FLANK > read.ref_end and down_softclip >= _MIN_FLANK:
-        hit = _align_flank(cooper.ref, read.chrom, locus_end, seq[-down_softclip:],
-                           read.query_end, upstream=False)
-        if hit:
-            result['downstream'] = hit
-            if read.ref_end <= locus_start - span and hit[2] - read.query_end >= repeat_length + span:
-                result['upstream'] = _align_flank(
-                    cooper.ref, read.chrom, locus_start, seq[read.query_end:hit[2]],
-                    read.query_end, upstream=True)
+    # contains reference and read coordinates of upstream and downstream flanks of a locus; initialized to None
+    result = {'upstream': None, 'downstream': None}
+
+    # looking for the upstream flank for loci that could be in upstream softclip
+    if locus_start - MINFLANK < read.ref_start and up_softclip > MINFLANK:
+        upstream     = cooper.ref.fetch(read.chrom, locus_start - NONREP_FLANK, locus_start)
+        softclip_seq = read.query_sequence[:up_softclip]
+
+        alignment_score, _align_score, target_begin, target_end, query_begin, query_end, sCigar = stripSW(Inputs(softclip_seq, upstream), False)
+        query_length = query_end - query_begin + 1
+        matches, _   = cigar_stats(sCigar, False)
+        condition = query_length >= MINFLANK and matches/query_length >= THRESHOLD
+        if condition:
+            result['upstream'] = (locus_start - NONREP_FLANK + query_begin,
+                                  locus_start - NONREP_FLANK + query_end,
+                                  target_begin, target_end, alignment_score)
+            # check if the downstream flank is already covered by the read
+            overlap            = max((locus_end + NONREP_FLANK) - read.ref_start, target_end + (locus_end - locus_start) + NONREP_FLANK - read.query_start)
+
+            # If upstream flank found and locus <80% covered, look for downstream flank in same softclip
+            if overlap <= 0:
+                softclip_seq  = read.query_sequence[target_end:up_softclip]
+                downstream = cooper.ref.fetch(read.chrom, locus_end, locus_end + NONREP_FLANK)
+                alignment_score_down, _align_score_down, target_begin_down, target_end_down, query_begin_down, query_end_down, sCigar_down = stripSW(Inputs(softclip_seq, downstream), False)
+                query_length_down = query_end_down - query_begin_down + 1
+                matches_down, _ = cigar_stats(sCigar_down, False)
+                condition_down = query_length_down >= MINFLANK and matches_down/query_length_down >= THRESHOLD
+                if condition_down:
+                    result['downstream'] = (locus_end + query_begin_down,
+                                            locus_end + query_end_down,
+                                            target_begin_down + (target_end),
+                                            target_end_down   + (target_end), alignment_score_down)
             else:
-                result['upstream'] = (read.ref_end, read.ref_end, read.query_end, read.query_end, None)
+                result['downstream'] = (read.ref_start, read.ref_start, read.query_start, read.query_start, None)  # Indicate that downstream flank is already covered
+
+    # Check if downstream flank region is in right softclip
+    if locus_end + MINFLANK > read.ref_end and down_softclip > MINFLANK:
+        downstream     = cooper.ref.fetch(read.chrom, locus_end, locus_end + NONREP_FLANK)
+        softclip_seq   = read.query_sequence[-down_softclip:]
+
+        alignment_score, _align_score, target_begin, target_end, query_begin, query_end, sCigar = stripSW(Inputs(softclip_seq, downstream), False)
+        query_length = query_end - query_begin + 1
+        matches, _   = cigar_stats(sCigar, False)
+        condition = query_length >= MINFLANK and matches/query_length >= THRESHOLD
+
+        if condition:
+            result['downstream'] = (locus_end + query_begin,
+                                    locus_end + query_end,
+                                    read.query_end + target_begin,
+                                    read.query_end + target_end, alignment_score)
+            overlap              = max(read.ref_end - (locus_start - NONREP_FLANK), -(target_begin - ((locus_end - locus_start) + NONREP_FLANK)))
+            # If downstream flank found and locus <80% covered, look for upstream flank in same softclip
+            if overlap <= 0:
+                softclip_seq = read.query_sequence[read.query_end:read.query_end + target_begin]
+                upstream = cooper.ref.fetch(read.chrom, locus_start - NONREP_FLANK, locus_start)
+                alignment_score_up, _align_score_up, target_begin_up, target_end_up, query_begin_up, query_end_up, sCigar_up = stripSW(Inputs(softclip_seq, upstream), False)
+                matches_up, _   = cigar_stats(sCigar_up, False)
+                query_length_up = query_end_up - query_begin_up + 1
+                condition_up    = query_length_up >= MINFLANK and matches_up/query_length_up >= THRESHOLD
+                if condition_up:
+                    result['upstream'] = (locus_start - NONREP_FLANK + query_begin_up,
+                                          locus_start - NONREP_FLANK + query_end_up,
+                                          read.query_end + target_begin_up,
+                                          read.query_end + target_end_up, alignment_score_up)
+            else:
+                result['upstream'] = (read.ref_end, read.ref_end, read.query_end, read.query_end, None)  # Indicate that upstream flank is already covered
 
     return result if result['upstream'] or result['downstream'] else None
 
 
-def align_flank_stretch(cooper, read, flank_coords, flank_type, anchor=None):
+def align_flank_stretch(cooper, read, flank_coords, flank_type):
     """
     Align a single flank stretch to reference and generate CIGAR string.
 
     :param cooper: Cooper object containing reference
     :param read: pysam read object
-    :param anchor: optional (reference, query) breakpoint to preserve during alignment
     :param flank_coords: tuple (ref_start, ref_end, query_start, query_end)
     :param flank_type: 'upstream' or 'downstream'
     :return: dict with alignment info {cigar, score, ref_start, ref_end, query_start, query_end}
@@ -870,22 +850,7 @@ def align_flank_stretch(cooper, read, flank_coords, flank_type, anchor=None):
 
     # Align reference sequence (ref_start:ref_end) to query sequence (query_start:query_end)
     # Use parasail for small sequences (< 10kb each), edlib for larger sequences
-    if anchor is None:
-        cigar_string, score = align_sequences(query_seq, ref_seq)
-    else:
-        # Keep the repeat-facing edge of an extended flank fixed during realignment.
-        r, q = anchor[0] - ref_start, anchor[1] - query_start
-
-        def segment(query, reference):
-            if not reference:
-                return (f'{len(query)}I' if query else ''), 0
-            if not query:
-                return f'{len(reference)}D', 0
-            return align_sequences(query, reference)
-
-        left, ls = segment(query_seq[:q], ref_seq[:r])
-        right, rs = segment(query_seq[q:], ref_seq[r:])
-        cigar_string, score = join_cigars(left, right), ls + rs
+    cigar_string, score = align_sequences(query_seq, ref_seq)
 
     return {
         'cigar': cigar_string,
@@ -941,12 +906,8 @@ def process_flank_stretches(cooper, read, softclip_loci_coords):
         if query_end > read_query_end: read_query_end = query_end
 
         softclip_dir = 'upstream' if ref_end < read.ref_end else 'downstream'
-        flank = coords[softclip_dir]
-        anchor = None
-        if flank[1] - flank[0] + 1 > _INITIAL_FLANK:
-            anchor = (flank[0], flank[2]) if softclip_dir == 'downstream' else (flank[1] + 1, flank[3] + 1)
         coords    = (ref_start, ref_end, query_start, query_end)
-        alignment = align_flank_stretch(cooper, read, coords, softclip_dir, anchor)
+        alignment = align_flank_stretch(cooper, read, coords, softclip_dir)
         if softclip_dir == 'upstream' and prev_query_end == 0 and query_start > 0:
             result['upstream'].append({'cigar': f'{query_start}S', 'md_tag': '', 'cs_tag': '', 'gap': True, 'flank_type': 'upstream'})
         if prev_softclip_dir == softclip_dir:
