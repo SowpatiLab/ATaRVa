@@ -14,6 +14,7 @@ from hdbscan           import HDBSCAN
 
 from ATARVA.vcf_writer          import write_homozygous_call, write_heterozygous_call
 from ATARVA.sub_operation_utils import BASE64_CHARS, alt_sequence, calculate_methylation, length_range
+from ATARVA.length_model        import resize_alleles, split_reads, unphased_lengths
 from ATARVA.decompose           import motif_decomposition, longest_pure_repeat
 
 def write_reads_report(cooper, locus_key, locus_data, hap_reads, hap_label):
@@ -114,11 +115,12 @@ def _assign_genotype(cooper, locus_key, locus_data, c1_idx, c2_idx, c1_lengths,
     locus_data.skip_code = 6
 
 
-def homozygous_call(cooper, locus_key):
+def homozygous_call(cooper, locus_key, allele=None):
     """
     genotype a homozygous locus and build the ALT sequence for the haplotype
     :param cooper:     cooper object
     :param locus_key:  key for the locus
+    :param allele:     ALT sequence, if already known
     :return:           [bool_state, category]
     """
 
@@ -129,10 +131,13 @@ def homozygous_call(cooper, locus_key):
     lower, upper = length_range(hap_lengths)
     ucluster     = [str(a) for a in sorted([x for x in hap_lengths if x < lower or x > upper])]
 
-    ALT, allele_length = alt_sequence(
-        locus_data.read_aseqs, hap_reads, cooper.args.amplicon, cooper.poa_aligner,
-        locus_key=locus_key, logger=cooper.logger, read_names=locus_data.read_names,
-    )
+    if allele is None:
+        ALT, allele_length = alt_sequence(
+            locus_data.read_aseqs, hap_reads, cooper.args.amplicon, cooper.poa_aligner,
+            locus_key=locus_key, logger=cooper.logger, read_names=locus_data.read_names,
+        )
+    else:
+        ALT, allele_length = allele, 0 if allele == '<DEL>' else len(allele)
 
     locus_data.gt_aseqs        = (ALT, None)
     locus_data.gt_alens        = (allele_length, None)
@@ -159,11 +164,12 @@ def homozygous_call(cooper, locus_key):
     return
 
 
-def heterozygous_call(cooper, locus_key):
+def heterozygous_call(cooper, locus_key, alleles=None):
     """
     genotype a heterozygous locus and build the ALT sequences for the haplotypes
     :param cooper:          cooper object
     :param locus_key:       key for the locus
+    :param alleles:         the two ALT sequences, if already known
     :return:                [bool_state, category]
     """
 
@@ -177,10 +183,13 @@ def heterozygous_call(cooper, locus_key):
         hap_reads = hap_read_sets[i]
         phased_reads |= set(hap_reads)
         hap_lengths = hap_alen_sets[i]
-        ALT, allele_length = alt_sequence(
-            locus_data.read_aseqs, hap_reads, cooper.args.amplicon, cooper.poa_aligner,
-            locus_key=locus_key, logger=cooper.logger, read_names=locus_data.read_names, allele_group=f'H{i + 1}',
-        )
+        if alleles is None:
+            ALT, allele_length = alt_sequence(
+                locus_data.read_aseqs, hap_reads, cooper.args.amplicon, cooper.poa_aligner,
+                locus_key=locus_key, logger=cooper.logger, read_names=locus_data.read_names, allele_group=f'H{i + 1}',
+            )
+        else:
+            ALT, allele_length = alleles[i], 0 if alleles[i] == '<DEL>' else len(alleles[i])
         lower, upper = length_range(hap_lengths)
         ucluster = [str(a) for a in sorted([x for x in hap_lengths if x < lower or x > upper])]
         if i == 0:
@@ -532,6 +541,50 @@ def collapse_condensed_tree(clusterer, n_clusters=2):
             labels[point] = clusters.index(node)
 
     return labels, clusters
+
+
+def length_genotyper_model(cooper, locus_key, rates):
+    """
+    Genotype a diploid homopolymer with the sample's length error rates.
+
+    :param cooper:     cooper object
+    :param locus_key:  key for the locus
+    :param rates:      LengthRates learned from the sample
+    """
+
+    MIN_READS = 3
+
+    locus_data = cooper.cooper_loci_data[locus_key]
+    base       = cooper.cooper_loci_info[locus_key].motif.upper()
+    reads      = sorted(locus_data.reads)
+    lengths    = [locus_data.read_alens[rid][0] for rid in reads]
+
+    if len(reads) < MIN_READS:
+        locus_data.skip_code = 0
+        return
+
+    def consensus(group, name):
+        return alt_sequence(
+            locus_data.read_aseqs, group, cooper.args.amplicon, cooper.poa_aligner,
+            locus_key=locus_key, logger=cooper.logger, read_names=locus_data.read_names, allele_group=name,
+        )[0]
+
+    allele = consensus(reads, 'H1')
+    chosen, outside = unphased_lengths(base, allele, lengths, rates)
+    locus_data.gt_depth     = len(reads)
+    locus_data.is_genotyped = True
+
+    if chosen[0] == chosen[1]:
+        locus_data.hap_read_sets = (reads, [])
+        locus_data.hap_alen_sets = (lengths, [])
+        homozygous_call(cooper, locus_key, resize_alleles(base, (allele,), chosen[:1])[0])
+        return
+
+    groups = split_reads(base, lengths, chosen, outside, rates)
+    locus_data.hap_read_sets = tuple([reads[i] for i in group] for group in groups)
+    locus_data.hap_alen_sets = tuple([lengths[i] for i in group] for group in groups)
+    alleles = tuple(consensus(group, f'H{i + 1}') for i, group in enumerate(locus_data.hap_read_sets))
+    heterozygous_call(cooper, locus_key, resize_alleles(base, alleles, chosen))
 
 
 def length_genotyper_hdbscan(cooper, locus_key):

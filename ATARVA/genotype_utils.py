@@ -1,6 +1,6 @@
 from ATARVA.snp_utils           import haplocluster_reads
 from ATARVA.vcf_writer          import write_heterozygous_call
-from ATARVA.length_utils        import length_genotyper, length_genotyper_kde, length_genotyper_hdbscan
+from ATARVA.length_utils        import length_genotyper, length_genotyper_kde, length_genotyper_hdbscan, length_genotyper_model
 from ATARVA.length_utils        import write_reads_report
 from ATARVA.length_model        import phased_alleles
 from ATARVA.decompose           import motif_decomposition, longest_pure_repeat
@@ -78,12 +78,18 @@ def analyse_genotype(cooper, locus_key):
         length_genotyper(cooper, locus_key)
         return
 
-    min_snp = phase_with_snps(cooper, locus_key)
+    min_snp  = phase_with_snps(cooper, locus_key)
+    hp_rates = getattr(cooper.args, 'hp_rates', None) if locus.motif_length == 1 else None
 
     if not locus_data.is_genotyped: # if the loci has no significant snps
         if logger is not None:
             reason = 'Too few informative SNPs' if min_snp == -1 else 'Insufficient read support for SNP phasing'
             logger.debug('%s. Falling back to length clustering.', reason, extra={'section': 'Genotyping'})
+        if hp_rates is not None:
+            if logger is not None:
+                logger.debug('Method homopolymer length model', extra={'section': 'Genotyping'})
+            length_genotyper_model(cooper, locus_key, hp_rates)
+            return
         if cooper.args.amplicon:
             if logger is not None:
                 logger.debug('Method KDE length clustering', extra={'section': 'Genotyping'})
@@ -116,8 +122,7 @@ def analyse_genotype(cooper, locus_key):
         )[0]
         for i, hap_reads in enumerate(locus_data.hap_read_sets)
     )
-    hp_rates = getattr(cooper.args, 'hp_rates', None)
-    if hp_rates is not None and locus.motif_length == 1:
+    if hp_rates is not None:
         ungrouped = [locus_data.read_alens[rid][0] for rid in locus_data.reads if rid not in phased_reads]
         consensus = alleles
         alleles   = phased_alleles(locus.motif.upper(), consensus, (*locus_data.hap_alen_sets, ungrouped), hp_rates)

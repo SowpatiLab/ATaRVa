@@ -47,6 +47,7 @@ MIN_COUNT  = 0.02
 MAX_CANDIDATES = 7          # most frequent read lengths considered as alleles
 LEARN_GAIN     = 4.0        # score gain needed for two lengths while learning
 PHASED_GAIN    = 0.5        # score gain needed for two lengths when SNPs separated the reads
+UNPHASED_GAIN  = 6.0        # score gain needed for two lengths otherwise
 LOG_HALF       = log(0.5)
 
 REPEATS = re.compile(r'(A{%d,}|C{%d,}|G{%d,}|T{%d,})|(([ACGT]{2,6}?)\3{2,}(?=[ACGT]))' % ((MIN_REPEAT,) * 4))
@@ -162,7 +163,7 @@ def score_lengths(base, groups, rates, phased=False):
     return LengthScore(-single, best[1:], best[0] - single_score)
 
 
-# ── alleles of SNP-phased loci ────────────────────────────────────────
+# ── alleles ───────────────────────────────────────────────────────────
 
 def _longest_run(seq, base):
     """Start and end of the longest run of base (the first one if tied); (0, 0) if there is none."""
@@ -184,6 +185,44 @@ def resize_run(seq, base, length):
     return seq[:start] + base * run + seq[end:]
 
 
+def resize_alleles(base, alleles, lengths):
+    """Resize every consensus sequence; if one of them cannot be resized, all are kept as they are."""
+    resized = tuple(resize_run(seq, base, length) for seq, length in zip(alleles, lengths))
+    return alleles if None in resized else resized
+
+
+def choose_lengths(base, alleles, read_lengths, rates, min_gain, phased=False):
+    """
+    One or two allele lengths for a homopolymer.
+
+    Errors depend on the longest unbroken run, so an interrupted repeat is scored without the bases outside it,
+    if the consensus sequences agree on their number.
+
+    :param base:         homopolymer base
+    :param alleles:      consensus sequences
+    :param read_lengths: groups of read lengths, as in score_lengths
+    :param rates:        LengthRates
+    :param min_gain:     score gain needed for two lengths
+    :param phased:       the first two groups were separated by SNPs
+    :return:             (length 1, length 2), equal for one length; and the number of bases outside the run
+    """
+    def lengths(outside):
+        groups = [Counter(max(length - outside, 0) for length in group) for group in read_lengths]
+        score  = score_lengths(base, groups, rates, phased=phased)
+        pair   = (score.single, score.single) if score.pair is None or score.gain < min_gain else score.pair
+        return tuple(length + outside for length in pair)
+
+    outside = set()
+    for seq in alleles:
+        start, end = _longest_run(seq, base)
+        outside.add(0 if seq == '<DEL>' else len(seq) - (end - start))
+    outside = outside.pop() if len(outside) == 1 else 0
+    chosen  = lengths(outside)
+    if outside and outside in chosen:                             # the whole repeat may be deleted
+        return lengths(0), 0
+    return chosen, outside
+
+
 def phased_alleles(base, alleles, read_lengths, rates):
     """
     Alleles of a homopolymer whose reads were separated by SNPs. The error rates decide the lengths and whether
@@ -195,26 +234,29 @@ def phased_alleles(base, alleles, read_lengths, rates):
     :param rates:        LengthRates
     :return:             sequences of haplotypes 1 and 2
     """
-    def lengths(outside):
-        groups = [Counter(max(length - outside, 0) for length in group) for group in read_lengths]
-        score  = score_lengths(base, groups, rates, phased=True)
-        if score.pair is None or score.gain < PHASED_GAIN:
-            return score.single, score.single
-        return score.pair
+    lengths, _ = choose_lengths(base, alleles, read_lengths, rates, PHASED_GAIN, phased=True)
+    return resize_alleles(base, alleles, lengths)
 
-    # Errors depend on the longest unbroken run, so an interrupted repeat is scored without the bases outside it.
-    outside = set()
-    for seq in alleles:
-        start, end = _longest_run(seq, base)
-        outside.add(0 if seq == '<DEL>' else len(seq) - (end - start))
-    outside = outside.pop() if len(outside) == 1 else 0
-    chosen  = lengths(outside)
-    if outside and 0 in chosen:                                   # the whole repeat may be deleted
-        outside = 0
-        chosen  = lengths(0)
 
-    resized = tuple(resize_run(seq, base, length + outside) for seq, length in zip(alleles, chosen))
-    return alleles if None in resized else resized
+def unphased_lengths(base, consensus, read_lengths, rates):
+    """choose_lengths for reads that no SNP separates; consensus is the sequence built from all of them."""
+    return choose_lengths(base, (consensus,), [read_lengths], rates, UNPHASED_GAIN)
+
+
+def split_reads(base, read_lengths, lengths, outside, rates):
+    """
+    Assign each read to the more likely of two allele lengths.
+
+    :param read_lengths: list of read lengths
+    :param lengths:      the two allele lengths
+    :param outside:      bases outside the longest run, from choose_lengths
+    :return:             two lists of indices into read_lengths
+    """
+    fit = [rates.log_prob(base, length - outside) for length in lengths]
+    second = [fit[1](max(r - outside, 0)) > fit[0](max(r - outside, 0)) for r in read_lengths]
+    if len(set(second)) == 1:                                     # one-sided errors: use the nearest length
+        second = [abs(r - lengths[1]) < abs(r - lengths[0]) for r in read_lengths]
+    return tuple([i for i, s in enumerate(second) if s is side] for side in (False, True))
 
 
 # ── learning ──────────────────────────────────────────────────────────
