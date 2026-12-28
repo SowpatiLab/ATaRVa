@@ -243,6 +243,13 @@ This option sets the format of the alignment file. The default format is BAM. Sp
 **Default**: *False*<br>
 Enables softclipped portions and supplementary alignments during genotyping. Amplicon mode also enables this processing automatically.
 
+ATaRVa tries reference flanks of 60, 120, 250 and 500 bp in order. The minimum
+exact identities are 80%, 75%, 70% and 70%, respectively, counting gaps in the
+alignment length. The first passing alignment must span at least 30 reference
+bases and have a competing score below 75% of the best score.
+If no window passes, that flank remains unresolved.
+The `--flank` option controls insertion searches separately.
+
 ### `--contigs`
 **Expects**: *STRING*<br>
 **Default**: *None*<br>
