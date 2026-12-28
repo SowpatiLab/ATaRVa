@@ -1,7 +1,7 @@
 from bisect import bisect_left, bisect_right
 
 from ATARVA.realignment import stripSW, Inputs
-from ATARVA.process_softclips import _cigar_tuples, cigar_stats
+from ATARVA.process_softclips import _insertion_match_counts, cigar_stats
 from ATARVA.decompose         import motif_decomposition
 
 # check insertion fit threshold length
@@ -153,32 +153,6 @@ def subset_reads(cooper, locus_data):
     locus_data.depth          = len(read_indices)
 
 
-def _insertion_match_counts(insert, target, query_pos, target_pos, cigar):
-    """
-    Count exact matches and alignment columns from a Parasail CIGAR.
-    
-    :param insert: inserted sequence
-    :param target: target sequence
-    :param query_pos: starting position in the query
-    :param target_pos: starting position in the target
-    :param cigar: CIGAR string from the alignment
-    """
-
-    exact_matches = aligned_columns = 0
-    for op, length in _cigar_tuples(cigar):
-        aligned_columns += length
-        if op == 0:  # M represents both matches and mismatches.
-            query_bases = insert[query_pos:query_pos + length].upper()
-            target_bases = target[target_pos:target_pos + length].upper()
-            exact_matches += sum(q == t for q, t in zip(query_bases, target_bases))
-        if op != 2:  # A deletion does not consume the query.
-            query_pos += length
-        if op != 1:  # An insertion does not consume the target.
-            target_pos += length
-
-    return exact_matches, aligned_columns
-
-
 def _check_insertion_fit(cooper, ins_neighbors, insert, locus, *, insertion_pos=None):
     """Check whether the current locus is selected for a flank insertion.
 
@@ -272,15 +246,26 @@ def process_flank_insertions(cooper, flank_insertions, ref_allele, ref_length, q
         insert = query[ins_qs:ins_qe]
         if insert == "": continue
 
+        # Include loci exactly flank bases away on either side of the
+        # insertion breakpoint. Tabix fetches half-open BED intervals.
+        start = max(0, ins_rpos - cooper.args.flank - 1)
+        end   = ins_rpos + cooper.args.flank + 1
         ins_neighbors = [
             (r.split('\t')[0], int(r.split('\t')[1]), int(r.split('\t')[2]), r.split('\t')[3])
-            for r in cooper.tbx.fetch(locus.chrom, ins_rpos - cooper.args.flank, ins_rpos + cooper.args.flank)
+            for r in cooper.tbx.fetch(locus.chrom, start, end)
         ]
 
         check_insfit = _check_insertion_fit(cooper, ins_neighbors, insert, locus, insertion_pos=ins_rpos)
         if check_insfit:
             ILR  += 1
-            adj_pos = ins_qs if is_left else ins_qe
+            # A nearer insertion must not trim an already accepted one.
+            boundary = ins_qs if is_left else ins_qe
+            if adj_pos is None:
+                adj_pos = boundary
+            elif is_left:
+                adj_pos = min(adj_pos, boundary)
+            else:
+                adj_pos = max(adj_pos, boundary)
             included_insertions.add(ins_rpos)
 
     return adj_pos, included_insertions, ILR, PI, CI
