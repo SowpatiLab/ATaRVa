@@ -14,6 +14,8 @@ def test_retry_ambiguous_then_low_identity(monkeypatch, upstream):
     widths = []
 
     def align(args, case):
+        if len(args.target) == 30:
+            return 30, 0, 0, 29, 0, 29, "30M"
         widths.append(len(args.query))
         # A tie at the ambiguity threshold, then 29/40 exact matches,
         # then 30/40. M includes mismatches.
@@ -23,7 +25,7 @@ def test_retry_ambiguous_then_low_identity(monkeypatch, upstream):
 
     monkeypatch.setattr(clips, "stripSW", align)
     hit = clips._align_flank(reference("A" * 600), "chr1", 300,
-                             "A" * 32 + "C" * 11, 100, upstream=upstream)
+                             "A" * 32 + "C" * 11 + "A" * 27, 100, upstream=upstream)
     assert widths == [60, 120, 250]
     start = 50 if upstream else 300
     assert hit == (start, start + 39, 102, 141, 40)
@@ -59,8 +61,8 @@ def test_window_identity_threshold_and_cap(monkeypatch, width, required, below):
 
     def align(args, case):
         attempts.append(len(args.query))
-        second = 10 if len(args.query) == width else 30
-        return 40, second, 0, 39, 0, 39, "40M"
+        score = 40 if len(args.query) == width else 0
+        return score, 10, 0, 39, 0, 39, "40M"
 
     monkeypatch.setattr(clips, "stripSW", align)
     matches = required - int(below)
@@ -68,3 +70,28 @@ def test_window_identity_threshold_and_cap(monkeypatch, width, required, below):
     hit = clips._align_flank(reference("A" * 1000), "chr1", 0, clip, 0, upstream=False)
     assert (hit is None) == below
     assert attempts[-1] == (500 if below else width)
+
+
+@pytest.mark.parametrize("competitor", ["left", "right", None])
+def test_overlapping_secondary_requires_a_separate_hit(monkeypatch, competitor):
+    left, right = "C" * 50, "G" * 50
+    clip = left + "A" * 60 + right
+    seen = []
+
+    def align(args, case):
+        if args.target == clip:
+            # A perfect 60 bp hit with a masked secondary score of 91/120.
+            return 120, 91, 50, 109, 0, 59, "60M"
+        assert args.target in (left, right)
+        side = "left" if args.target == left else "right"
+        seen.append(side)
+        return (90 if side == competitor else 27), 0, 0, 49, 0, 49, "50M"
+
+    monkeypatch.setattr(clips, "stripSW", align)
+    result = clips._align_flank(reference("A" * 500), "chr1", 0, clip, 7, upstream=False)
+    if competitor:
+        assert result is None
+        assert competitor in seen
+    else:
+        assert result == (0, 59, 57, 116, 120)
+        assert seen == ["left", "right"]

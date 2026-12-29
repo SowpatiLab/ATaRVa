@@ -779,9 +779,10 @@ def _align_flank(ref, chrom, boundary, clip, offset, *, upstream):
         if not columns or matches < min_identity * columns:
             continue
 
-        # Parasail reports zero when no masked score is available. Check
-        # competing hits outside the primary interval in that case.
-        if not second:
+        # SSW masks endpoints, so a high secondary score can still overlap
+        # the primary hit. Parasail supplies no secondary score (zero).
+        # Check the two disjoint regions separately, excluding both endpoints.
+        if not second or second >= _AMBIGUITY_RATIO * score:
             second = max(
                 (stripSW(Inputs(part, flank), False)[0]
                  for part in (clip[:tb], clip[te + 1:]) if part),
