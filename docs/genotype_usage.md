@@ -524,6 +524,11 @@ general format. ATaRVa-specific fields are described below.
 | FORMAT | Colon-separated sample field names. |
 | SAMPLE | Colon-separated values corresponding to the FORMAT fields. |
 
+ATaRVa calls `<DEL>` (allele length 0) when at least 60% of the spanning
+reads in an allele group have an empty repeat sequence. It counts these
+reads before consensus outlier filtering. Below 60% support, only the nonempty sequences contribute to the
+sequence consensus. Each allele group is evaluated independently.
+
 Failed records contain missing genotype values and a read depth when available.
 Use `--gvcf` to include ungenotyped catalog loci. Failed records can also
 appear without `--gvcf`.
