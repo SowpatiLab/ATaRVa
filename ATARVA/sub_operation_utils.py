@@ -5,6 +5,8 @@ from scipy import stats
 from ATARVA.consensus import consensus_seq_poa
 from ATARVA.decompose import motif_decomposition
 
+MIN_DELETION_FRACTION = 0.60
+
 # base64 encodings
 BASE64_CHARS = string.ascii_uppercase + string.ascii_lowercase + string.digits + '+//'
 NO_MATCH  = -2   # code for unmatched position
@@ -255,24 +257,37 @@ def alt_sequence(read_alleles, hap_reads, amplicon, poa_aligner, *, locus_key=No
     :return: ALT, allele_length, decomposed_seq, repetitive: alt sequence, its length, motif decomposition and repetitiveness status
     """
 
-    # wouldn't most of the reads say deleted and only one read has some sequence ???
-    ALT = ''
-    alleles = [(read_id, read_alleles[read_id][0]) for read_id in hap_reads]
-    alleles = [(read_id, seq) for read_id, seq in alleles if seq != '']
-    if alleles:
-        length_counter = {}
-        for _, seq in alleles:
-            try: length_counter[len(seq)] += 1
-            except KeyError: length_counter[len(seq)] = 1
-        alleles.sort(key=lambda allele: (-length_counter[len(allele[1])], len(allele[1]), allele[1]))
-        seqs  = [seq for _, seq in alleles]
-        names = [read_names[read_id] for read_id, _ in alleles] if logger is not None and read_names is not None else None
-        ALT = consensus_seq_poa(
-            seqs, amplicon, poa_aligner, locus_key=locus_key, logger=logger, read_names=names, allele_group=allele_group,
-        )
-        allele_length = len(ALT)
-    else:
-        ALT = '<DEL>'
-        allele_length = 0
+    # Decide complete deletion before outlier filtering. abPOA needs nonempty sequences
+    # If 60% of the sequences are deleted or have no sequences the allele is considered deleted
+    alleles = []
+    deleted = 0
+    for read_id in hap_reads:
+        seq = read_alleles[read_id][0]
+        if seq == '':
+            deleted += 1
+        else:
+            alleles.append((read_id, seq))
 
+    call_deletion = deleted >= MIN_DELETION_FRACTION * (deleted + len(alleles))
+    if deleted and logger is not None:
+        logger.debug(
+            '%s;%s complete deletion in %d of %d reads. %s',
+            locus_key, allele_group, deleted, deleted + len(alleles),
+            'Called <DEL>.' if call_deletion else 'Using nonempty reads for consensus.',
+            extra={'section': 'Consensus'},
+        )
+    if call_deletion:
+        return ['<DEL>', 0]
+
+    length_counter = {}
+    for _, seq in alleles:
+        try: length_counter[len(seq)] += 1
+        except KeyError: length_counter[len(seq)] = 1
+    alleles.sort(key=lambda allele: (-length_counter[len(allele[1])], len(allele[1]), allele[1]))
+    seqs  = [seq for _, seq in alleles]
+    names = [read_names[read_id] for read_id, _ in alleles] if logger is not None and read_names is not None else None
+    ALT = consensus_seq_poa(
+        seqs, amplicon, poa_aligner, locus_key=locus_key, logger=logger, read_names=names, allele_group=allele_group,
+    )
+    allele_length = len(ALT)
     return [ALT, allele_length]

@@ -16,7 +16,7 @@ from ATARVA.vcf_writer        import write_uncovered_call
 from ATARVA.operation_utils   import clean_eqsign_readseq
 from ATARVA.cstag_utils       import parse_cstag
 from ATARVA.cigar_utils       import parse_cigar
-from ATARVA.sub_operation_utils import mm_tag_extract, calculate_methylation, clamp_zero, alt_sequence, length_range
+from ATARVA.sub_operation_utils import MIN_DELETION_FRACTION, mm_tag_extract, calculate_methylation, clamp_zero, alt_sequence, length_range
 from ATARVA.locus_utils       import process_locus, break_locuskey
 from ATARVA.genotype_utils    import analyse_genotype, contig_ploidy
 from ATARVA.process_softclips import process_flank_stretches, check_flank
@@ -848,7 +848,8 @@ class Cooper:
                 except KeyError: seq_counter[seq] = 1
             max_allele = max(seq_counter, key=seq_counter.get) if seq_counter else None
 
-            if len(read_seqs) == 0 or max_allele == '':
+            if seq_counter.get('', 0) >= MIN_DELETION_FRACTION * len(read_seqs):
+                # if more than 60% of reads have no sequence, or no reads at all
                 # homozygous deletion genotype
                 ALT = '<DEL>'
                 locus_data.gt_alens  = (0, 0)
@@ -879,12 +880,12 @@ class Cooper:
                     locus_key=locus_key, logger=self.logger, read_names=locus_data.read_names,
                 )
                 meth_data = calculate_methylation(self, locus_data.reads, locus_data.read_methylation, ALT)
-                locus_data.gt_alens       = (len(ALT), len(ALT))
+                locus_data.gt_alens       = (allele_length, allele_length)
                 if ucluster: locus_data.gt_ucluster    = ('-'.join(ucluster), '-'.join(ucluster), None)
                 locus_data.gt_arange      = (f'{lower}-{upper}', f'{lower}-{upper}')
                 locus_data.gt_aseqs       = (ALT, ALT)
                 locus_data.hap_meth_data  = (meth_data, meth_data)
-                if self.args.decompose:
+                if self.args.decompose and ALT != '<DEL>':
                     decomp_seq, nonrep_fraction = motif_decomposition(ALT, locus.motif_length)
                     lpm, lpcn  = longest_pure_repeat(decomp_seq, locus.motif)
                     locus_data.gt_decomp_seqs = (decomp_seq, decomp_seq)
@@ -910,21 +911,15 @@ class Cooper:
 
             for h, hap_reads in enumerate(locus_data.hap_read_sets):
                 phased_reads |= set(hap_reads)
-                seqs      = [read_seqs[rid][0] for rid in hap_reads if read_seqs[rid][0]]
                 alen_list = [len(read_seqs[rid][0]) for rid in hap_reads]
                 lower, upper = length_range(alen_list)
                 # lengths of the repeat in reads that are unclustered (i.e., outside the 2.5th and 97.5th percentiles)
                 ucluster     = [str(a) for a in sorted([x for x in alen_list if x < lower or x > upper])]
 
-                if seqs:
-                    ALT, allele_length = alt_sequence(
-                        locus_data.read_aseqs, hap_reads, self.args.amplicon, self.poa_aligner,
-                        locus_key=locus_key, logger=self.logger, read_names=locus_data.read_names, allele_group=f'H{h + 1}',
-                    )
-                    allele_length = len(ALT)
-                else:
-                    ALT           = '<DEL>'
-                    allele_length = 0
+                ALT, allele_length = alt_sequence(
+                    locus_data.read_aseqs, hap_reads, self.args.amplicon, self.poa_aligner,
+                    locus_key=locus_key, logger=self.logger, read_names=locus_data.read_names, allele_group=f'H{h + 1}',
+                )
 
                 key = allele_length if allele_length not in allele_count \
                       else str(allele_length)
