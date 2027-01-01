@@ -257,8 +257,8 @@ def alt_sequence(read_alleles, hap_reads, amplicon, poa_aligner, *, locus_key=No
     :return: ALT, allele_length, decomposed_seq, repetitive: alt sequence, its length, motif decomposition and repetitiveness status
     """
 
-    # Decide complete deletion before outlier filtering. abPOA needs nonempty
-    # sequences, and ties retain the sequence-bearing reads.
+    # Decide complete deletion before outlier filtering. abPOA needs nonempty sequences
+    # If 60% of the sequences are deleted or have no sequences the allele is considered deleted
     alleles = []
     deleted = 0
     for read_id in hap_reads:

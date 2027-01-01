@@ -849,7 +849,7 @@ class Cooper:
             max_allele = max(seq_counter, key=seq_counter.get) if seq_counter else None
 
             if seq_counter.get('', 0) >= MIN_DELETION_FRACTION * len(read_seqs):
-                # if more than 50% of reads have no sequence, or no reads at all
+                # if more than 60% of reads have no sequence, or no reads at all
                 # homozygous deletion genotype
                 ALT = '<DEL>'
                 locus_data.gt_alens  = (0, 0)
